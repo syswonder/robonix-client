@@ -59,6 +59,29 @@ class _OpenThenClosedRobot:
         raise self._exc
 
 
+class _OpenThenTerminatedRobot:
+    """A /client connection that opens, then ends its message iterator normally."""
+
+    def __init__(self, opened: list) -> None:
+        self._opened = opened
+
+    async def __aenter__(self):
+        self._opened.append(True)
+        return self
+
+    async def __aexit__(self, *_args):
+        return None
+
+    async def send(self, _payload):
+        return None
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        raise StopAsyncIteration
+
+
 class _StubRobot:
     """A /client connection that closes itself with a chosen code right away."""
 
@@ -195,6 +218,26 @@ class AudioReverseBridgeReplaceTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(status["connected"])
         self.assertFalse(status["takenOver"])
         self.assertTrue(status["lastError"])
+
+    async def test_graceful_close_after_connecting_stops_retrying(self) -> None:
+        bridge = AudioReverseBridge("ws://robot:60002/client")
+        opened: list = []
+        attempts: list = []
+
+        def connect(*_args, **_kwargs):
+            attempts.append(True)
+            return _OpenThenTerminatedRobot(opened)
+
+        with mock.patch("robonix_client.audio_reverse_bridge.websockets.connect", connect):
+            await bridge._run_async()
+
+        # A normal iterator end (codes 1000/1001) must not fall through to the
+        # reconnect path, or the next connection would silently reclaim the slot.
+        self.assertEqual(len(attempts), 1)
+        self.assertEqual(opened, [True])
+        status = bridge.status()
+        self.assertFalse(status["connected"])
+        self.assertFalse(status["takenOver"])
 
 
 class ConnectReverseAudioTest(unittest.IsolatedAsyncioTestCase):

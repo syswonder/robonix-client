@@ -136,6 +136,15 @@ class AudioReverseBridge:
                             ever_connected = True
                         log.info("audio relay connected to %s", target)
                         await self._relay(robot)
+                        # A graceful close (e.g. 1000/1001) ends the message
+                        # iterator without raising. The slot was ours, so do not
+                        # reconnect and risk silently taking it from a client
+                        # that connected in the meantime.
+                        log.info(
+                            "audio relay on %s closed; not reconnecting automatically",
+                            target,
+                        )
+                        return
                 except Exception as exc:  # noqa: BLE001
                     replaced = isinstance(exc, websockets.ConnectionClosed) and _was_replaced(exc)
                     with self._lock:
