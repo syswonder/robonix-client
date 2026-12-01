@@ -5868,7 +5868,7 @@ async function loadPrimitiveCardDevices(provider, card) {
         statusText.textContent = `${t("Occupied")}${occupant}`;
         if (takeoverBtn) {
           takeoverBtn.hidden = false;
-          takeoverBtn.onclick = () => connectReverseAudio(provider.id, { takeOver: true, onConnected: () => loadPrimitiveCardDevices(provider, card) });
+          takeoverBtn.onclick = () => promptBridgeTakeover(provider.id, () => loadPrimitiveCardDevices(provider, card));
         }
       } else {
         statusBadge.className = "primitive-status-badge available";
