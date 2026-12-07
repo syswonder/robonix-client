@@ -2,10 +2,17 @@
   "name": "robonix-client-vitals",
   "private": true,
   "scripts": {
-    "build": "esbuild src/vitals.js --bundle --minify --format=iife --target=es2020 --outfile=../src/robonix_client/static/vitals.bundle.js",
-    "test:visual": "playwright test"
+    "build": "node build.cjs",
+    "test:visual": "playwright test",
+    "build:all": "npm run build",
+    "test:unit": "node --test unit/*.test.cjs",
+    "test:integration": "playwright test -c playwright.integration.config.js",
+    "test:webots": "playwright test -c playwright.webots.config.js",
+    "build:novnc": "npm run build",
+    "build:perception": "npm run build"
   },
   "dependencies": {
+    "@novnc/novnc": "^1.5.0",
     "lucide": "1.24.0",
     "three": "0.185.1",
     "urdf-loader": "0.13.1"

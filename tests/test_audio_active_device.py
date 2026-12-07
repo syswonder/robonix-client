@@ -2,7 +2,7 @@ import asyncio
 import unittest
 from unittest import mock
 
-from robonix_client import app as app_module
+from robonix_client import audio_api as app_module
 from robonix_client.transport import ClientSettings
 
 LISTING = {

@@ -9,14 +9,16 @@ unreachable, or the stream carries no compute-node signals, the adapter reports
 from __future__ import annotations
 
 import asyncio
+from contextlib import aclosing
 import time
 from typing import Any, AsyncIterator
 
 import grpc
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
+from .websocket_stream import relay_events
 from .proto import vitals_client_pb2
-from .transport import ClientSettings, discover_endpoint, stream_channel
+from .transport import ClientSettings, capability_endpoint, stream_channel
 from .vitals_transport import CONTRACT_VITALS_STREAM, VITALS_STREAM_PATH
 
 router = APIRouter()
@@ -58,19 +60,19 @@ async def _stream_vitals(
     settings: ClientSettings,
 ) -> AsyncIterator[dict[str, Any]]:
     """Relay live compute-node readings from the Vitals snapshot stream."""
-    endpoint = await discover_endpoint(settings.atlas_endpoint, CONTRACT_VITALS_STREAM)
-    async with stream_channel(endpoint) as channel:
-        call = channel.unary_stream(
-            VITALS_STREAM_PATH,
-            request_serializer=vitals_client_pb2.StreamVitals_Request.SerializeToString,
-            response_deserializer=vitals_client_pb2.VitalsSnapshot.FromString,
-        )
-        async for snapshot in call(vitals_client_pb2.StreamVitals_Request()):
-            yield {
-                "type": "sample",
-                "source": "vitals",
-                "data": compute_node_sample(snapshot),
-            }
+    async with capability_endpoint(settings.atlas_endpoint, CONTRACT_VITALS_STREAM) as endpoint:
+        async with stream_channel(endpoint) as channel:
+            call = channel.unary_stream(
+                VITALS_STREAM_PATH,
+                request_serializer=vitals_client_pb2.StreamVitals_Request.SerializeToString,
+                response_deserializer=vitals_client_pb2.VitalsSnapshot.FromString,
+            )
+            async for snapshot in call(vitals_client_pb2.StreamVitals_Request()):
+                yield {
+                    "type": "sample",
+                    "source": "vitals",
+                    "data": compute_node_sample(snapshot),
+                }
 
 
 async def stream_health_events(settings: ClientSettings) -> AsyncIterator[dict[str, Any]]:
@@ -81,25 +83,26 @@ async def stream_health_events(settings: ClientSettings) -> AsyncIterator[dict[s
         latest: dict[str, Any] = {key: None for key in COMPUTE_NODE_SIGNALS}
         deadline = time.monotonic() + COMPUTE_NODE_GRACE_S
         try:
-            async for event in _stream_vitals(settings):
-                sample = event["data"]
-                for key in COMPUTE_NODE_SIGNALS:
-                    if sample[key] is not None:
-                        latest[key] = sample[key]
-                if any(value is not None for value in latest.values()):
-                    retry_seconds = 1.0
-                    yield {
-                        "type": "sample",
-                        "source": "vitals",
-                        "data": {"ts": sample["ts"], **latest},
-                    }
-                elif time.monotonic() > deadline:
-                    yield {
-                        "type": "source",
-                        "source": "unavailable",
-                        "error": "Vitals stream carries no compute-node signals",
-                    }
-                    return
+            async with aclosing(_stream_vitals(settings)) as stream:
+                async for event in stream:
+                    sample = event["data"]
+                    for key in COMPUTE_NODE_SIGNALS:
+                        if sample[key] is not None:
+                            latest[key] = sample[key]
+                    if any(value is not None for value in latest.values()):
+                        retry_seconds = 1.0
+                        yield {
+                            "type": "sample",
+                            "source": "vitals",
+                            "data": {"ts": sample["ts"], **latest},
+                        }
+                    elif time.monotonic() > deadline:
+                        yield {
+                            "type": "source",
+                            "source": "unavailable",
+                            "error": "Vitals stream carries no compute-node signals",
+                        }
+                        return
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -119,8 +122,7 @@ async def health_ws(ws: WebSocket) -> None:
         payload = await ws.receive_json()
         settings = ClientSettings.from_payload(payload.get("settings"))
         await ws.send_json({"type": "source", "source": "connecting"})
-        async for event in stream_health_events(settings):
-            await ws.send_json(event)
+        await relay_events(ws, stream_health_events(settings))
     except WebSocketDisconnect:
         return
     except grpc.aio.AioRpcError as exc:

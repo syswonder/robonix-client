@@ -1,3 +1,4 @@
+from channel_helpers import endpoint_mock
 import asyncio
 import time
 import unittest
@@ -27,6 +28,7 @@ from robonix_client.vitals_transport import (
     load_robot_description,
     module_snapshot_to_dict,
     normalize_robot_description,
+    parse_joint_limits,
     provider_snapshot_to_dict,
     vitals_snapshot_to_dict,
 )
@@ -277,8 +279,8 @@ class RobotDescriptionLoadTest(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch("robonix_client.vitals_transport.urdf_asset_store", self.store))
         self.enterContext(patch("robonix_client.vitals_transport._urdf_resource_ids", _TtlCache(float("inf"))))
         self.enterContext(patch(
-            "robonix_client.vitals_transport.discover_endpoint",
-            AsyncMock(return_value="127.0.0.1:50092"),
+            "robonix_client.vitals_transport.capability_endpoint",
+            endpoint_mock(AsyncMock(return_value="127.0.0.1:50092")),
         ))
         self.unary = self.enterContext(patch(
             "robonix_client.vitals_transport._unary_unary",
@@ -312,6 +314,42 @@ class RobotDescriptionLoadTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.asset_calls()[0].kwargs["timeout"], 15.0)
         self.assertRegex(first["urdfAssetBaseUrl"], r"^/api/vitals/urdf-assets/[0-9a-f]{64}/$")
         self.assertEqual(first["render"]["mode"], "urdf")
+
+    async def test_cancelled_description_keeps_asset_download_owned_until_it_finishes(self):
+        from contextlib import asynccontextmanager
+        from robonix_client import vitals_transport as vt
+        live = set()
+        started, resume = asyncio.Event(), asyncio.Event()
+        count = 0
+
+        @asynccontextmanager
+        async def endpoint(*args):
+            nonlocal count
+            count += 1
+            ident = f"endpoint-{count}"
+            live.add(ident)
+            try:
+                yield ident
+            finally:
+                live.remove(ident)
+
+        async def rpc(target, path, request, response_type, **kwargs):
+            if path == SOMA_GET_URDF_PATH and request.include_assets:
+                started.set()
+                await resume.wait()
+                self.assertIn(target, live)
+            return await self.rpc(target, path, request, response_type, **kwargs)
+
+        with patch.object(vt, "capability_endpoint", endpoint), patch.object(vt, "_unary_unary", rpc):
+            parent = asyncio.create_task(load_robot_description(ClientSettings()))
+            await asyncio.wait_for(started.wait(), 1)
+            parent.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await parent
+            self.assertEqual(len(live), 1)
+            resume.set()
+            await asyncio.gather(*vt._urdf_resource_ids._tasks)
+            self.assertFalse(live)
 
     async def test_loads_again_on_change_eviction_or_explicit_refresh(self):
         settings = ClientSettings()
@@ -371,8 +409,8 @@ class VitalsPollingTest(unittest.IsolatedAsyncioTestCase):
 
         with (
             patch(
-                "robonix_client.vitals_transport.discover_endpoint",
-                AsyncMock(return_value="127.0.0.1:50092"),
+                "robonix_client.vitals_transport.capability_endpoint",
+                endpoint_mock(AsyncMock(return_value="127.0.0.1:50092")),
             ),
             patch(
                 "robonix_client.vitals_transport._shared_unary_unary",
@@ -417,7 +455,7 @@ class VitalsPollingTest(unittest.IsolatedAsyncioTestCase):
             return vitals_client_pb2.GetVitals_Response(snapshot=snapshot)
 
         with (
-            patch("robonix_client.vitals_transport.discover_endpoint", AsyncMock(return_value="vitals")),
+            patch("robonix_client.vitals_transport.capability_endpoint", endpoint_mock(AsyncMock(return_value="vitals"))),
             patch("robonix_client.vitals_transport._shared_unary_unary", get_vitals),
             patch("robonix_client.vitals_transport.HARDWARE_POLL_SECONDS", 0.01),
             patch("robonix_client.vitals_transport._now_ms", return_value=2000),
@@ -453,7 +491,7 @@ class VitalsPollingTest(unittest.IsolatedAsyncioTestCase):
             return vitals_client_pb2.GetVitals_Response(snapshot=restarted)
 
         with (
-            patch("robonix_client.vitals_transport.discover_endpoint", AsyncMock(return_value="vitals")),
+            patch("robonix_client.vitals_transport.capability_endpoint", endpoint_mock(AsyncMock(return_value="vitals"))),
             patch("robonix_client.vitals_transport._shared_unary_unary", get_restarted_snapshot),
             patch("robonix_client.vitals_transport.HARDWARE_POLL_SECONDS", 0.01),
             patch("robonix_client.vitals_transport._now_ms", return_value=2000),
@@ -480,7 +518,7 @@ class VitalsPollingTest(unittest.IsolatedAsyncioTestCase):
         hardware_state: dict = {"value": None, "received_at_ms": 0}
 
         with (
-            patch("robonix_client.vitals_transport.discover_endpoint", AsyncMock(return_value="vitals")),
+            patch("robonix_client.vitals_transport.capability_endpoint", endpoint_mock(AsyncMock(return_value="vitals"))),
             patch("robonix_client.vitals_transport._shared_unary_unary", AsyncMock(return_value=response)),
             patch("robonix_client.vitals_transport.HARDWARE_POLL_SECONDS", 0.01),
             patch("robonix_client.vitals_transport._now_ms", side_effect=[1000, 2000]) as clock,
@@ -522,7 +560,7 @@ class VitalsPollingTest(unittest.IsolatedAsyncioTestCase):
                 return stream
 
         with (
-            patch("robonix_client.vitals_transport.discover_endpoint", AsyncMock(return_value="vitals")),
+            patch("robonix_client.vitals_transport.capability_endpoint", endpoint_mock(AsyncMock(return_value="vitals"))),
             patch("robonix_client.vitals_transport.stream_channel", return_value=Channel()),
             patch("robonix_client.vitals_transport._now_ms", return_value=2000),
         ):
@@ -978,6 +1016,29 @@ class SoftwareHealthTest(unittest.TestCase):
         self.assertEqual(providers["dual_piper_initialize"]["health"], "ok")
         self.assertEqual(providers["left_piper"]["health"], "warn")
         self.assertEqual(result["summary"]["overall"], "warn")
+
+
+class JointLimitsTest(unittest.TestCase):
+    def test_reads_movable_joints_and_skips_fixed_or_unbounded_ones(self):
+        urdf = """
+        <robot name="arm">
+          <joint name="shoulder" type="revolute">
+            <limit lower="-1.5" upper="1.5" effort="10" velocity="1"/>
+          </joint>
+          <joint name="wheel" type="continuous">
+            <limit effort="1" velocity="5"/>
+          </joint>
+          <joint name="base" type="fixed"/>
+          <joint name="wrist" type="revolute">
+            <limit lower="abc" upper="1"/>
+          </joint>
+        </robot>
+        """
+        # Continuous joints carry no bounds and malformed ones are dropped.
+        self.assertEqual(parse_joint_limits(urdf), {"shoulder": [-1.5, 1.5]})
+
+    def test_broken_xml_yields_no_limits(self):
+        self.assertEqual(parse_joint_limits("<robot"), {})
 
 
 if __name__ == "__main__":

@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import asyncio
 import time
-from contextlib import suppress
+from contextlib import AsyncExitStack, suppress
 from hashlib import sha256
 from typing import Any, AsyncIterator
+from xml.etree import ElementTree
 
 import grpc
 import yaml
@@ -14,7 +15,7 @@ from .transport import (
     ClientSettings,
     _TtlCache,
     _unary_unary as _shared_unary_unary,
-    discover_endpoint,
+    capability_endpoint,
     stream_channel,
     system_snapshot,
 )
@@ -236,77 +237,114 @@ def fallback_robot_description() -> dict[str, Any]:
 async def load_robot_description(
     settings: ClientSettings, *, refresh_model: bool = False
 ) -> dict[str, Any]:
-    yaml_endpoint = await discover_endpoint(
-        settings.atlas_endpoint, CONTRACT_SOMA_GET_YAML
-    )
-    yaml_response = await _unary_unary(
-        yaml_endpoint,
-        SOMA_GET_YAML_PATH,
-        soma_client_pb2.GetYaml_Request(),
-        soma_client_pb2.GetYaml_Response,
-    )
-
-    urdf_xml = ""
-    urdf_asset_base_url = ""
-    urdf_warning = ""
-    try:
-        urdf_endpoint = await discover_endpoint(
-            settings.atlas_endpoint, CONTRACT_SOMA_GET_URDF
+    async with AsyncExitStack() as connections:
+        yaml_endpoint = await connections.enter_async_context(capability_endpoint(settings.atlas_endpoint, CONTRACT_SOMA_GET_YAML))
+        yaml_response = await _unary_unary(
+            yaml_endpoint,
+            SOMA_GET_YAML_PATH,
+            soma_client_pb2.GetYaml_Request(),
+            soma_client_pb2.GetYaml_Response,
         )
+
+        urdf_xml = ""
+        urdf_asset_base_url = ""
+        urdf_warning = ""
+        try:
+            urdf_endpoint = await connections.enter_async_context(capability_endpoint(settings.atlas_endpoint, CONTRACT_SOMA_GET_URDF))
+            urdf_response = await _unary_unary(
+                urdf_endpoint,
+                SOMA_GET_URDF_PATH,
+                soma_client_pb2.GetUrdf_Request(robot_id=yaml_response.robot_id),
+                soma_client_pb2.GetUrdf_Response,
+            )
+            urdf_xml = urdf_response.urdf_xml
+        except (grpc.aio.AioRpcError, RuntimeError):
+            urdf_warning = "unavailable"
+        else:
+            key = (
+                settings.atlas_endpoint,
+                urdf_endpoint,
+                yaml_response.robot_id,
+                sha256(urdf_xml.encode()).digest(),
+            )
+            cached_id = _urdf_resource_ids.get(key)
+            if refresh_model or (cached_id and not urdf_asset_store.contains(cached_id)):
+                _urdf_resource_ids.evict(key)
+
+            async def fetch_assets() -> str:
+                async with capability_endpoint(settings.atlas_endpoint, CONTRACT_SOMA_GET_URDF) as endpoint:
+                    response = await _unary_unary(
+                        endpoint,
+                        SOMA_GET_URDF_PATH,
+                        soma_client_pb2.GetUrdf_Request(
+                            robot_id=yaml_response.robot_id, include_assets=True
+                        ),
+                        soma_client_pb2.GetUrdf_Response,
+                        timeout=URDF_ASSET_TIMEOUT_SECONDS,
+                    )
+                if response.urdf_xml != urdf_xml:
+                    raise RuntimeError("Soma URDF changed during asset download")
+                return urdf_asset_store.put((asset.path, asset.data) for asset in response.assets)
+
+            try:
+                resource_set_id = await _urdf_resource_ids.get_or_fetch(key, fetch_assets)
+                if resource_set_id:
+                    urdf_asset_base_url = f"/api/vitals/urdf-assets/{resource_set_id}/"
+            except grpc.aio.AioRpcError as exc:
+                urdf_warning = (
+                    "assets_missing" if exc.code() == grpc.StatusCode.FAILED_PRECONDITION
+                    else "unavailable"
+                )
+            except (RuntimeError, ValueError):
+                urdf_warning = "unavailable"
+
+        description = normalize_robot_description(
+            yaml_response.yaml_text,
+            urdf_xml,
+            yaml_response.robot_id,
+            urdf_asset_base_url,
+        )
+        description["urdfWarning"] = urdf_warning
+        return description
+
+
+def parse_joint_limits(urdf_xml: str) -> dict[str, list[float]]:
+    """Map joint name to [lower, upper] for every joint that declares a limit."""
+    try:
+        root = ElementTree.fromstring(urdf_xml)
+    except ElementTree.ParseError:
+        return {}
+    limits: dict[str, list[float]] = {}
+    for joint in root.iter("joint"):
+        limit = joint.find("limit")
+        if joint.get("type") == "fixed" or limit is None:
+            continue
+        try:
+            bounds = [float(limit.get("lower")), float(limit.get("upper"))]
+        except (TypeError, ValueError):
+            continue
+        limits[str(joint.get("name"))] = bounds
+    return limits
+
+
+async def load_joint_limits(settings: ClientSettings) -> dict[str, list[float]]:
+    """Read joint limits from the URDF text alone; meshes are not downloaded."""
+    async with AsyncExitStack() as connections:
+        yaml_endpoint = await connections.enter_async_context(capability_endpoint(settings.atlas_endpoint, CONTRACT_SOMA_GET_YAML))
+        yaml_response = await _unary_unary(
+            yaml_endpoint,
+            SOMA_GET_YAML_PATH,
+            soma_client_pb2.GetYaml_Request(),
+            soma_client_pb2.GetYaml_Response,
+        )
+        urdf_endpoint = await connections.enter_async_context(capability_endpoint(settings.atlas_endpoint, CONTRACT_SOMA_GET_URDF))
         urdf_response = await _unary_unary(
             urdf_endpoint,
             SOMA_GET_URDF_PATH,
             soma_client_pb2.GetUrdf_Request(robot_id=yaml_response.robot_id),
             soma_client_pb2.GetUrdf_Response,
         )
-        urdf_xml = urdf_response.urdf_xml
-    except (grpc.aio.AioRpcError, RuntimeError):
-        urdf_warning = "unavailable"
-    else:
-        key = (
-            settings.atlas_endpoint,
-            urdf_endpoint,
-            yaml_response.robot_id,
-            sha256(urdf_xml.encode()).digest(),
-        )
-        cached_id = _urdf_resource_ids.get(key)
-        if refresh_model or (cached_id and not urdf_asset_store.contains(cached_id)):
-            _urdf_resource_ids.evict(key)
-
-        async def fetch_assets() -> str:
-            response = await _unary_unary(
-                urdf_endpoint,
-                SOMA_GET_URDF_PATH,
-                soma_client_pb2.GetUrdf_Request(
-                    robot_id=yaml_response.robot_id, include_assets=True
-                ),
-                soma_client_pb2.GetUrdf_Response,
-                timeout=URDF_ASSET_TIMEOUT_SECONDS,
-            )
-            if response.urdf_xml != urdf_xml:
-                raise RuntimeError("Soma URDF changed during asset download")
-            return urdf_asset_store.put((asset.path, asset.data) for asset in response.assets)
-
-        try:
-            resource_set_id = await _urdf_resource_ids.get_or_fetch(key, fetch_assets)
-            if resource_set_id:
-                urdf_asset_base_url = f"/api/vitals/urdf-assets/{resource_set_id}/"
-        except grpc.aio.AioRpcError as exc:
-            urdf_warning = (
-                "assets_missing" if exc.code() == grpc.StatusCode.FAILED_PRECONDITION
-                else "unavailable"
-            )
-        except (RuntimeError, ValueError):
-            urdf_warning = "unavailable"
-
-    description = normalize_robot_description(
-        yaml_response.yaml_text,
-        urdf_xml,
-        yaml_response.robot_id,
-        urdf_asset_base_url,
-    )
-    description["urdfWarning"] = urdf_warning
-    return description
+        return parse_joint_limits(urdf_response.urdf_xml)
 
 
 def _matches_component(signal_key: str, component_id: str) -> bool:
@@ -724,28 +762,26 @@ async def _hardware_loop(
     retry_seconds = 1.0
     while True:
         try:
-            endpoint = await discover_endpoint(
-                settings.atlas_endpoint, CONTRACT_VITALS_STREAM
-            )
-            await _put_source(queue, "hardware", "ready")
-            retry_seconds = 1.0
-            async with stream_channel(endpoint) as channel:
-                call = channel.unary_stream(
-                    VITALS_STREAM_PATH,
-                    request_serializer=vitals_client_pb2.StreamVitals_Request.SerializeToString,
-                    response_deserializer=vitals_client_pb2.VitalsSnapshot.FromString,
-                )
-                async for snapshot in call(vitals_client_pb2.StreamVitals_Request()):
-                    received_at_ms = _store_hardware_snapshot(snapshot, hardware_state)
-                    await queue.put(
-                        {
-                            "type": "hardware",
-                            "data": vitals_snapshot_to_dict(
-                                snapshot, description_state["value"], received_at_ms
-                            ),
-                        }
+            async with capability_endpoint(settings.atlas_endpoint, CONTRACT_VITALS_STREAM) as endpoint:
+                await _put_source(queue, "hardware", "ready")
+                retry_seconds = 1.0
+                async with stream_channel(endpoint) as channel:
+                    call = channel.unary_stream(
+                        VITALS_STREAM_PATH,
+                        request_serializer=vitals_client_pb2.StreamVitals_Request.SerializeToString,
+                        response_deserializer=vitals_client_pb2.VitalsSnapshot.FromString,
                     )
-            raise RuntimeError("Vitals stream closed")
+                    async for snapshot in call(vitals_client_pb2.StreamVitals_Request()):
+                        received_at_ms = _store_hardware_snapshot(snapshot, hardware_state)
+                        await queue.put(
+                            {
+                                "type": "hardware",
+                                "data": vitals_snapshot_to_dict(
+                                    snapshot, description_state["value"], received_at_ms
+                                ),
+                            }
+                        )
+                raise RuntimeError("Vitals stream closed")
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -769,18 +805,16 @@ async def _hardware_poll_loop(
     retry_seconds = 1.0
     while True:
         try:
-            endpoint = await discover_endpoint(
-                settings.atlas_endpoint, CONTRACT_VITALS_GET
-            )
             retry_seconds = 1.0
             while True:
                 previous = hardware_state.get("value")
-                response = await _shared_unary_unary(
-                    endpoint,
-                    VITALS_GET_PATH,
-                    vitals_client_pb2.GetVitals_Request(),
-                    vitals_client_pb2.GetVitals_Response,
-                )
+                async with capability_endpoint(settings.atlas_endpoint, CONTRACT_VITALS_GET) as endpoint:
+                    response = await _shared_unary_unary(
+                        endpoint,
+                        VITALS_GET_PATH,
+                        vitals_client_pb2.GetVitals_Request(),
+                        vitals_client_pb2.GetVitals_Response,
+                    )
                 snapshot = response.snapshot
                 current = hardware_state.get("value")
                 if current is not previous:
@@ -820,18 +854,16 @@ async def _modules_loop(
     retry_seconds = 1.0
     while True:
         try:
-            endpoint = await discover_endpoint(
-                settings.atlas_endpoint, CONTRACT_VITALS_MODULES_GET
-            )
             await _put_source(queue, "modules", "ready")
             retry_seconds = 1.0
             while True:
-                response = await _unary_unary(
-                    endpoint,
-                    VITALS_MODULES_GET_PATH,
-                    module_health_client_pb2.GetModuleHealthSnapshot_Request(),
-                    module_health_client_pb2.GetModuleHealthSnapshot_Response,
-                )
+                async with capability_endpoint(settings.atlas_endpoint, CONTRACT_VITALS_MODULES_GET) as endpoint:
+                    response = await _unary_unary(
+                        endpoint,
+                        VITALS_MODULES_GET_PATH,
+                        module_health_client_pb2.GetModuleHealthSnapshot_Request(),
+                        module_health_client_pb2.GetModuleHealthSnapshot_Response,
+                    )
                 await queue.put(
                     {
                         "type": "modules",
