@@ -6,7 +6,6 @@ import json
 import os
 import struct
 import sys
-from tempfile import TemporaryDirectory
 import time
 
 core = Path(os.environ.get("ROBONIX_CORE_ROOT", Path(__file__).resolve().parents[3] / "robonix"))
@@ -123,9 +122,7 @@ class Atlas:
     def connect_channel(self, *, contract_id, **kwargs):
         return Channel(contract_id)
 
-directory = TemporaryDirectory(prefix="gateway-link-fixture-")
 config = GatewayConfig(
-    link_state_path=Path(directory.name) / "links.sqlite3",
     fixed_links=[{"owner_id": "fixture", "name": "maps", "source": "package",
                   "title": "Fixture Map", "upstream_url": "http://127.0.0.1:18870/fixture/"}],
     host="127.0.0.1", port=int(os.environ.get("ROBONIX_GATEWAY_E2E_PORT", "18870")),
@@ -168,7 +165,4 @@ def change(body: dict):
     state.update({key: value for key, value in body.items() if key in state})
     return state
 
-try:
-    uvicorn.run(app, host="127.0.0.1", port=config.port, access_log=False, timeout_graceful_shutdown=1)
-finally:
-    directory.cleanup()
+uvicorn.run(app, host="127.0.0.1", port=config.port, access_log=False, timeout_graceful_shutdown=1)

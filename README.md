@@ -93,13 +93,13 @@ Text, voice and Vitals use `--robot-host`; the Gateway workspaces also need
 
 ## Gateway views and Panel routes
 
-Studio can manage the shared Link directory when Gateway has persistent
-Link storage configured. Changes appear in every Client connected to that
-Gateway. Manual HTTP links support direct URLs and proxied upstreams entered as a host
-and port, for example `127.0.0.1:50107`. Studio embeds direct links like its
-registered HTTP Links. The address must be reachable from Gateway for proxy
-Links. Gateway proxies page resources and APIs, while Client serves those
-panels from dedicated root ports.
+Studio can manage a shared, in-memory Link directory on Gateway. Changes appear
+in every Client connected to that Gateway and reset when Gateway restarts. Manual
+HTTP links support direct URLs and proxied upstreams entered as a host and port,
+for example `127.0.0.1:50107`. Studio embeds direct links like its registered
+HTTP Links. The address must be reachable from Gateway for proxy Links. Gateway
+proxies page resources and APIs, while Client serves those panels from dedicated
+root ports.
 
 Configure Gateway for Studio Links, Perception and Control:
 
