@@ -3182,6 +3182,12 @@ pre.gateway-generic-sample {
   text-align: center;
 }
 
+.control-sensor-sample-state {
+  padding: 3px 8px 5px;
+  color: var(--muted);
+  font-size: 10px;
+}
+
 .control-sensor-card.kind-gnss .control-sensor-card-body {
   padding: 9px 10px;
   display: grid;

@@ -25,7 +25,7 @@ function loadControlContext() {
   }
   const code = fs.readFileSync(path.resolve(__dirname, "../../src/robonix_client/static/control.js"), "utf8");
   vm.runInContext(
-    code + "\nglobalThis.api = { controlEffectiveLimits, controlJoystickVectorFromKeys, controlJoystickVectorFromPointer, controlJoystickMoveDirection, controlClassifySources, controlParseGnssSample, controlCurrentVector, gatewayControl, selectControllers, selectMapLayers, selectStatusSources, controlRefreshAllSubscriptions, armGatewayDrive, stopGatewayDrive, gatewayDrivePress, gatewayDriveRelease };",
+    code + "\nglobalThis.api = { controlEffectiveLimits, controlJoystickVectorFromKeys, controlJoystickVectorFromPointer, controlJoystickMoveDirection, controlClassifySources, gatewayParseGnssSample, controlCurrentVector, gatewayControl, selectControllers, selectMapLayers, selectStatusSources, controlRefreshAllSubscriptions, armGatewayDrive, stopGatewayDrive, gatewayDrivePress, gatewayDriveRelease };",
     context,
   );
   return context.api;
@@ -106,23 +106,48 @@ test("source classifier picks primary camera and separates other cameras, lidar,
 
 test("GNSS sample parser handles NavSatFix covariance and fields wrapper", () => {
   const api = loadControlContext();
-  const navsat = api.controlParseGnssSample({
+  const navsat = api.gatewayParseGnssSample({
     latitude: 31.2304,
     longitude: 121.4737,
     altitude: 15.2,
     status: { status: 2 },
+    position_covariance_type: 2,
     position_covariance: [0.0004, 0, 0, 0, 0.0004, 0, 0, 0, 0.001],
   });
   assert.equal(navsat.valid, true);
-  assert.equal(navsat.fixLabel, "RTK Fix");
+  assert.equal(navsat.fixLabel, "GBAS Fix");
   assert.ok(Math.abs(navsat.accuracy - Math.sqrt(0.0008)) < 1e-6);
 
-  const fields = api.controlParseGnssSample({
+  const fields = api.gatewayParseGnssSample({
     fields: { lat: 30.1, lon: 120.2, satellites: 14, hdop: 0.9, fix_type: "3D Fix" },
   });
   assert.equal(fields.valid, true);
   assert.equal(fields.sats, 14);
   assert.equal(fields.fixLabel, "3D Fix");
+  assert.equal(fields.hdop, 0.9);
+  assert.equal(fields.accuracy, null);
+
+  const flat = { fields: { latitude: 0, longitude: 0, "status.status": 2,
+    "header.stamp.sec": 20, "header.stamp.nanosec": 30,
+    position_covariance_type: 1, "position_covariance[0]": 0.25, "position_covariance[4]": 0.75 } };
+  const status = { state: 7, satellites: 65535, hdop: 0.8, fix_stamp_valid: true,
+    "fix_stamp.sec": 20, "fix_stamp.nanosec": 30 };
+  const receiver = api.gatewayParseGnssSample(flat, status);
+  assert.equal(receiver.valid, true);
+  assert.equal(receiver.fixLabel, "RTK Float");
+  assert.equal(receiver.accuracy, 1);
+  assert.equal(receiver.accuracyApproximate, true);
+  assert.equal(receiver.sats, null);
+  assert.equal(receiver.hdop, 0.8);
+  assert.equal(api.gatewayParseGnssSample(flat, { ...status, "fix_stamp.nanosec": 31 }).fixLabel, "GBAS Fix");
+  assert.equal(api.gatewayParseGnssSample({ fields: { latitude: null, longitude: null, "status.status": -1,
+    "header.stamp.sec": 21, "header.stamp.nanosec": 0 } }, status).fixLabel, "No Fix");
+  assert.equal(api.gatewayParseGnssSample(null, status).fixLabel, "RTK Float");
+  const noFix = api.gatewayParseGnssSample({ fields: { latitude: 0, longitude: 0, "status.status": -1 } });
+  assert.equal(noFix.valid, false);
+  assert.equal(noFix.lat, null);
+  assert.equal(noFix.fixLabel, "No Fix");
+  assert.equal(api.gatewayParseGnssSample({ latitude: 0, longitude: 0 }).fixLabel, "Solution quality unknown");
 });
 
 test("speed presets remain ordered at Go2, TIAGo and low controller ceilings", () => {

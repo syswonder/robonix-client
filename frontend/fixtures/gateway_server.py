@@ -24,6 +24,8 @@ from robonix_api.atlas_types import Capability, CapabilityProvider, ContractDesc
 TWIST = "robonix/primitive/chassis/twist_in"
 ODOM = "robonix/primitive/chassis/odom"
 IMU = "robonix/primitive/imu/imu"
+GNSS_FIX = "robonix/primitive/gnss/fix"
+GNSS_STATUS = "robonix/primitive/gnss/rtk_status"
 MOVE = "robonix/primitive/chassis/move"
 RGB = "fixture/rgb"
 DEPTH = "fixture/depth"
@@ -36,6 +38,8 @@ contracts = [
     ContractDescriptor(TWIST, "1", mode="topic_in", io_msg_type="geometry_msgs/msg/Twist"),
     ContractDescriptor(ODOM, "1", mode="topic_out", io_msg_type="nav_msgs/msg/Odometry"),
     ContractDescriptor(IMU, "1", mode="topic_out", io_msg_type="sensor_msgs/msg/Imu"),
+    ContractDescriptor(GNSS_FIX, "1", mode="topic_out", io_msg_type="sensor_msgs/msg/NavSatFix"),
+    ContractDescriptor(GNSS_STATUS, "1", mode="topic_out", io_msg_type="gnss/msg/GnssStatus"),
     ContractDescriptor(RGB, "1", mode="topic_out", io_msg_type="sensor_msgs/msg/Image"),
     ContractDescriptor(DEPTH, "1", mode="topic_out", io_msg_type="sensor_msgs/msg/Image"),
     ContractDescriptor(GRID, "1", mode="topic_out", io_msg_type="nav_msgs/msg/OccupancyGrid"),
@@ -47,9 +51,13 @@ contracts = [
     ContractDescriptor("robonix/system/soma/get_yaml", "1", mode="rpc"),
     ContractDescriptor("robonix/system/soma/get_urdf", "1", mode="rpc"),
 ]
-state = {"move_error": False, "move_delay_s": 0., "imu_orientation": True, "paused": False, "registration": "one"}
+state = {"move_error": False, "move_delay_s": 0., "imu_orientation": True, "paused": False,
+         "registration": "one", "gnss_fixed": False}
 channels = []
 received = []
+
+def ros_fields(**fields):
+    return NS(**fields, get_fields_and_field_types=lambda: dict.fromkeys(fields))
 
 def image(depth=False):
     return NS(get_fields_and_field_types=lambda: {"width": "uint32", "height": "uint32", "encoding": "string"}, width=8, height=6, step=32 if depth else 24, encoding="32FC1" if depth else "rgb8",
@@ -78,6 +86,16 @@ class Channel:
                             orientation=NS(x=0.,y=0.,z=0.,w=1.), orientation_covariance=([0.]*9 if state["imu_orientation"] else [-1.]+[0.]*8),
                             angular_velocity=NS(x=.12,y=.34,z=.56), angular_velocity_covariance=[0.]*9,
                             linear_acceleration=NS(x=0.,y=0.,z=9.8), linear_acceleration_covariance=[0.]*9))
+                    elif self.contract in (GNSS_FIX, GNSS_STATUS):
+                        fixed = state["gnss_fixed"]
+                        stamp = ros_fields(sec=2 if fixed else 1, nanosec=0)
+                        if self.contract == GNSS_FIX:
+                            callback(ros_fields(header=ros_fields(stamp=stamp), status=ros_fields(status=2 if fixed else -1),
+                                                latitude=31.25 if fixed else float("nan"),
+                                                longitude=121.5 if fixed else float("nan")))
+                        else:
+                            callback(ros_fields(state=6 if fixed else 2, satellites=12, hdop=.82,
+                                                fix_stamp_valid=True, fix_stamp=stamp))
                     elif self.contract == GRID:
                         callback(NS(info=NS(width=4, height=3, resolution=.1,
                             origin=NS(position=NS(x=0,y=0,z=0), orientation=NS(x=0,y=0,z=0,w=1))), data=[0,0,100,-1]*3))

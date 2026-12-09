@@ -55,6 +55,20 @@ test("timestamped transforms traverse Client and Gateway", async ({ request }) =
   expect(invalid.status()).toBe(422);
 });
 
+test("GNSS position and receiver status traverse both servers", async ({ page, request }) => {
+  const fix = item("robonix/primitive/gnss/fix");
+  await request.post(gateway + "/fixture/state", { data: { gnss_fixed: false } });
+  await page.goto("/#perception");
+  await page.locator(`.perception-row[data-view-id="source:${fix.id}"]`).click();
+  const main = page.locator("#gatewayMain");
+  await expect(main.getByText("Sample received", { exact: true })).toBeVisible();
+  await expect(main.getByText("No Fix", { exact: true })).toBeVisible();
+  await request.post(gateway + "/fixture/state", { data: { gnss_fixed: true } });
+  await expect(main.getByText("RTK Fix", { exact: true })).toBeVisible();
+  await expect(main.getByText("31.250000")).toBeVisible();
+  await expect(main.getByText("0.82", { exact: true })).toBeVisible();
+});
+
 test("provider replacement changes the ETag and quiet sources keep their last sample", async ({ request }) => {
   const grid = item("fixture/grid");
   const url = `/api/gateway/v1/sources/${grid.id}/binary`;

@@ -169,7 +169,7 @@ const perceptionRoleOrder = [
 ];
 
 const perceptionStatusText = {
-  ready: "Available", stale: "Available", waiting: "Waiting", idle: "Not connected", down: "Down", empty: "Empty",
+  ready: "Available", stale: "Last sample expired", waiting: "Waiting", idle: "Not subscribed", down: "Down", empty: "Empty",
 };
 
 const perceptionIcons = {
@@ -532,11 +532,16 @@ function perceptionStatePanel(parent) {
       const status = ["ready", "stale"].includes(source.status) ? "waiting" : perceptionStatusOf(source.status);
       title.textContent = t({ idle: "Connecting", waiting: "Waiting for data", down: "Unavailable" }[status]);
       sub.textContent = source.title || source.id || "";
-      text.textContent = reason || (source.status === "stale" && perceptionSampleAgeText(0, source)) || (status === "idle"
-        ? t("The gateway opens a source only when something asks for it; the first frame is on its way.")
-        : status === "waiting"
-          ? t("The gateway has not received a sample for this contract yet.")
-          : source.reason ? t(source.reason) : t("This contract is not reachable from the host."));
+      const sampleState = gatewaySourceSampleState(source);
+      if (!reason && ["expired", "invalid"].includes(sampleState)) {
+        text.textContent = [gatewaySourceSampleStateText(source), perceptionSampleAgeText(0, source),
+          source.reason && t(source.reason)].filter(Boolean).join(" · ");
+      } else {
+        text.textContent = reason || t(status === "idle"
+          ? "The gateway opens a source only when something asks for it; the first frame is on its way."
+          : status === "waiting" ? "The gateway has not received a sample for this contract yet."
+            : source.reason || "This contract is not reachable from the host.");
+      }
       panel.dataset.state = status;
       panel.hidden = false;
     },
@@ -647,11 +652,14 @@ function perceptionUpdateStageChrome(entry) {
   gatewayById("perceptionStageTitle").textContent = entry.title;
   const group = gatewayPerception.entries.find((item) => item.id === entry.group);
   const details = entry.preset ? t("{count} sources", { count: group?.items.length || 0 }) : t(entry.typeLabel);
-  const age = perceptionSampleAgeText(0, perceptionSourceOf(entry));
-  meta.toggleAttribute("data-sample-age", Boolean(age));
-  meta.textContent = age || details;
+  const source = perceptionSourceOf(entry);
+  const age = perceptionSampleAgeText(0, source);
+  const sampleText = source?.sample_state ? gatewaySourceSampleStateText(source) : "";
+  meta.toggleAttribute("data-sample-age", Boolean(age || sampleText));
+  meta.textContent = [sampleText, age].filter(Boolean).join(" · ") || details;
   const state = perceptionStatusOf(entry.status);
   pill.textContent = t(perceptionStatusText[state]);
+  pill.title = source ? gatewaySourceSummaryText(source) : "";
   pill.dataset.state = state;
 }
 
@@ -1056,7 +1064,7 @@ function perceptionJointLimits() {
 function perceptionJointBars(container, unit) {
   const grid = gatewayEl("div", "joint-grid");
   const note = gatewayEl("p", "joint-note");
-  container.append(grid, note);
+  container.append(note, grid);
   const bars = new Map();
   let limits = new Map();
   const degrees = unit === "rad";
@@ -1426,8 +1434,9 @@ function perceptionImuCard(board, stage, source) {
 function perceptionSampleAgeText(lastSampleAt, source) {
   const now = Date.now();
   const observedAt = gatewayPerception.catalogReceivedAt;
-  const age = Number.isFinite(source?.sample_age_s)
-    ? source.sample_age_s + (observedAt ? (now - observedAt) / 1000 : 0)
+  const secondsAtPoll = source?.last_sample_age_s ?? source?.sample_age_s;
+  const age = Number.isFinite(secondsAtPoll)
+    ? secondsAtPoll + (observedAt ? (now - observedAt) / 1000 : 0)
     : lastSampleAt ? (now - lastSampleAt) / 1000 : null;
   if (age === null) return "";
   const seconds = new Intl.NumberFormat(document.documentElement.lang || undefined,
@@ -1456,9 +1465,12 @@ function perceptionWaitForData(stage, view, entry, state) {
     if (!source) return;
     if (view.hasData) {
       state.hide();
-      const issue = source.status === "unavailable" ? "Unavailable"
+      const issue = source.sample_state === "invalid" ? "Sample invalid"
+        : source.sample_state === "expired" ? "Last sample expired"
+        : source.status === "unavailable" ? "Unavailable"
         : view.refreshFailed && source.status !== "stale" ? "Source update failed" : "";
-      perceptionShowBanner(banner, issue && t(issue), issue && source.reason && t(source.reason));
+      perceptionShowBanner(banner, issue && t(issue), issue && source.reason && t(source.reason),
+        issue && perceptionSampleAgeText(0, source));
     } else if (source.status !== "ready") {
       state.show(source);
     } else if (Date.now() - view.openedAt > 4000) {
@@ -2013,6 +2025,55 @@ function perceptionSplitIndexedFields(fields) {
   return { scalars, groups };
 }
 
+function perceptionMountGnss(entry, main, stage) {
+  const source = perceptionSourceOf(entry);
+  const frame = perceptionFrame(main, "view-status", entry);
+  const board = gatewayEl("div", "status-board single");
+  frame.append(board);
+  const { body, markLive } = perceptionCard(board, "GNSS", stage, source);
+  const grid = gatewayEl("div", "readout-grid");
+  const positionSamples = perceptionReadout("Position samples");
+  const solution = perceptionReadout("Position solution");
+  const latitude = perceptionReadout("Latitude", "°");
+  const longitude = perceptionReadout("Longitude", "°");
+  const altitude = perceptionReadout("Ellipsoid height", "m");
+  const accuracy = perceptionReadout("Horizontal uncertainty");
+  const satellites = perceptionReadout("Satellites");
+  const hdop = perceptionReadout("HDOP");
+  hdop.row.title = t("Horizontal dilution of precision (unitless)");
+  grid.append(...[positionSamples, solution, latitude, longitude, altitude, accuracy, satellites, hdop]
+    .map(readout => readout.row));
+  body.append(grid);
+
+  const gnss = {};
+  const paint = () => {
+    const liveSource = perceptionSourceOf(entry) || source;
+    const data = gatewayGnssReading(gnss, liveSource);
+    positionSamples.set(gatewaySourceSampleStateText(liveSource));
+    solution.set(data ? t(data.fixLabel) : "—");
+    latitude.set(data?.lat?.toFixed(6) ?? "—");
+    longitude.set(data?.lon?.toFixed(6) ?? "—");
+    altitude.set(data?.alt?.toFixed(1) ?? "—");
+    accuracy.set(gatewayGnssAccuracyText(data) || "—");
+    satellites.set(data?.sats ?? "—");
+    hdop.set(data?.hdop?.toFixed(2) ?? "—");
+  };
+  const view = gatewayOpenView(source, {
+    onSample(sample) {
+      gnss.rawFix = sample;
+      markLive();
+      paint();
+    },
+  });
+  perceptionKeepLive(stage, view, entry);
+  stage.refreshers.push(() => {
+    gatewayRefreshGnssStatus(gnss, gatewayGnssStatusSource(source, gatewayPerception.sources), stage.signal, paint);
+    paint();
+  });
+  stage.dispose = () => { if (gnss.qualityView) gatewayCloseView(gnss.qualityView); };
+  paint();
+}
+
 function perceptionMountFields(entry, main, stage) {
   const frame = perceptionFrame(main, "view-fields", entry);
   const board = gatewayEl("div", "fields-board");
@@ -2308,7 +2369,7 @@ const perceptionSingles = {
   gripper: perceptionMountGripper,
   imu: perceptionMountImu,
   fields: perceptionMountFields,
-  gnss: perceptionMountFields,
+  gnss: perceptionMountGnss,
 };
 
 // ── Presets ────────────────────────────────────────────────────────────────

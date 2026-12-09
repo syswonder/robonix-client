@@ -22,6 +22,122 @@ const gatewayPerception = {
 
 const gatewayStatus = { waiting: "Waiting for data", unavailable: "Unavailable", ready: "Live" };
 
+function gatewaySourceSampleState(source) {
+  const state = source?.sample_state;
+  if (["available", "never_received", "expired", "invalid"].includes(state)) return state;
+  if (source?.status === "ready") return "available";
+  if (source?.status === "waiting") return "never_received";
+  if (source?.status === "stale") return "expired";
+  if (source?.decode_error || source?.reason === "Sample could not be decoded") return "invalid";
+  return "unknown";
+}
+
+function gatewaySourceSampleStateText(source) {
+  return t({
+    available: "Sample received",
+    never_received: "No sample received",
+    expired: "Last sample expired",
+    invalid: "Sample invalid",
+    unknown: "Source data state unknown",
+  }[gatewaySourceSampleState(source)]);
+}
+
+function gatewaySourceSummaryText(source) {
+  const connection = t(cockpitBridge.perception.statusText?.[
+    cockpitBridge.perception.statusOf?.(source?.status) || source?.status
+  ] || source?.status || "Down");
+  return `${connection} · ${gatewaySourceSampleStateText(source)}`;
+}
+
+const GNSS_STATUS_MAX_AGE_MS = 5000;
+
+function gatewayParseGnssSample(sample, receiverStatus = null) {
+  const root = sample?.fields && typeof sample.fields === "object" ? sample.fields : sample || {};
+  const number = (value) => typeof value === "number" ? value : NaN;
+  const lat = number(root.latitude ?? root.lat);
+  const lon = number(root.longitude ?? root.lon ?? root.lng);
+  const alt = number(root.altitude ?? root.alt ?? root.height);
+  const covarianceType = root.position_covariance_type;
+  const east = number(root.position_covariance?.[0] ?? root["position_covariance[0]"]);
+  const north = number(root.position_covariance?.[4] ?? root["position_covariance[4]"]);
+  const statusCode = root["status.status"] ?? root.status?.status ?? root.status;
+  const coordinatesValid = Number.isFinite(lat) && Number.isFinite(lon)
+    && lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180;
+  const sec = root["header.stamp.sec"] ?? root.header?.stamp?.sec;
+  const nanosec = root["header.stamp.nanosec"] ?? root.header?.stamp?.nanosec;
+  if (receiverStatus && sample && (receiverStatus.fix_stamp_valid !== true
+      || !Number.isInteger(sec) || !Number.isInteger(nanosec)
+      || (receiverStatus["fix_stamp.sec"] ?? receiverStatus.fix_stamp?.sec) !== sec
+      || (receiverStatus["fix_stamp.nanosec"] ?? receiverStatus.fix_stamp?.nanosec) !== nanosec)) {
+    receiverStatus = null;
+  }
+  const navSatLabels = { [-1]: "No Fix", 0: "Fix available", 1: "SBAS Fix", 2: "GBAS Fix" };
+  const receiverLabels = ["No GNSS measurements", "Stale fix", "No Fix", "Single Fix", "Differential Fix", "PPS Fix",
+    "RTK Fix", "RTK Float", "Dead reckoning", "Manual fix", "Simulation fix", "Solution quality unknown"];
+  const explicitLabels = ["RTK Fix", "RTK Fixed", "RTK Float", "3D Fix", "2D Fix", "No Fix", "SBAS Fix", "GBAS Fix", "DGPS"];
+  const explicit = String(root.fix_type ?? "").trim().toLowerCase();
+  const solutionLabel = receiverStatus ? receiverLabels[number(receiverStatus.state)]
+    : navSatLabels[number(statusCode)] || explicitLabels.find(label => label.toLowerCase() === explicit);
+  const fixLabel = solutionLabel || "Solution quality unknown";
+  const noFix = ["No GNSS measurements", "Stale fix", "No Fix"].includes(fixLabel) || statusCode === -1;
+  const valid = coordinatesValid && !noFix;
+  const hdop = number(receiverStatus ? receiverStatus.hdop : root.hdop);
+  const satellites = receiverStatus ? receiverStatus.satellites
+    : root.satellites ?? root.num_satellites ?? root.sats ?? root.satellites_used;
+  const accuracy = valid && [1, 2, 3].includes(covarianceType) && east >= 0 && north >= 0
+    && Number.isFinite(east + north) ? Math.sqrt(east + north) : null;
+  return {
+    valid,
+    lat: valid ? lat : null,
+    lon: valid ? lon : null,
+    alt: valid && Number.isFinite(alt) ? alt : null,
+    sats: Number.isInteger(satellites) && satellites >= 0 && satellites < 65535 ? satellites : null,
+    accuracy,
+    accuracyApproximate: covarianceType === 1,
+    hdop: Number.isFinite(hdop) && hdop >= 0 ? hdop : null,
+    fixLabel,
+    fixClass: noFix || fixLabel === "Solution quality unknown" ? "none"
+      : ["SBAS Fix", "GBAS Fix", "Differential Fix", "RTK Float"].includes(fixLabel) ? "sbas" : "fix",
+  };
+}
+
+function gatewayGnssStatusSource(source, sources) {
+  if (!source?.provider_id) return null;
+  return sources.find(item => item.provider_id === source.provider_id
+    && item.contract_id === "robonix/primitive/gnss/rtk_status" && !item.render_kind) || null;
+}
+
+function gatewayGnssReading(gnss, positionSource) {
+  const source = gnss.qualitySource;
+  const sampleState = gatewaySourceSampleState(source);
+  const status = source && !["expired", "invalid"].includes(sampleState)
+    && source.status !== "unavailable" && (source.sample_age_s ?? 0) * 1000 <= GNSS_STATUS_MAX_AGE_MS
+    && Date.now() - gnss.qualityReceivedAt <= GNSS_STATUS_MAX_AGE_MS ? gnss.receiverStatus : null;
+  const fix = ["expired", "invalid"].includes(gatewaySourceSampleState(positionSource)) ? null : gnss.rawFix;
+  return fix || status ? gatewayParseGnssSample(fix, status) : null;
+}
+
+function gatewayRefreshGnssStatus(gnss, source, signal, repaint) {
+  if (gnss.qualitySource?.id !== source?.id) {
+    if (gnss.qualityView) gatewayCloseView(gnss.qualityView);
+    gnss.receiverStatus = null;
+    gnss.qualityView = source ? gatewayOpenView(source, {
+      onSample(sample) {
+        gnss.receiverStatus = sample.fields || sample;
+        gnss.qualityReceivedAt = Date.now();
+        repaint();
+      },
+    }) : null;
+  }
+  gnss.qualitySource = source;
+  if (gnss.qualityView) gatewayRefreshView(gnss.qualityView, source, signal);
+}
+
+function gatewayGnssAccuracyText(data) {
+  if (data?.accuracy == null) return "";
+  return `${data.accuracyApproximate ? "≈" : ""}${data.accuracy.toFixed(2)} m`;
+}
+
 const gatewayById = (id) => document.getElementById(id);
 
 if (typeof globalThis.t !== "function") {
@@ -222,6 +338,8 @@ function gatewayRenderSource(source, preference) {
     render_query: query,
     status: source.raw_available ? "ready" : source.status,
     reason: source.raw_available ? "" : source.reason,
+    ...(kind && source.raw_available && source.sample_state === "invalid"
+      ? { sample_state: "available", decode_error: "" } : {}),
     snapshot_path: base + "/snapshot" + query,
     stream_path: streamKind === "rgb" ? base + "/stream" + query : undefined,
     ws_path: structured ? base + "/ws" + query : undefined,

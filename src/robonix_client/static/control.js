@@ -149,60 +149,6 @@ function controlJoystickMoveDirection(linear, angular, threshold = 0.45) {
   return angular > 0 ? "left" : "right";
 }
 
-function controlParseGnssSample(sample) {
-  const root = sample?.fields && typeof sample.fields === "object" ? sample.fields : sample || {};
-  const lat = Number(root.latitude ?? root.lat);
-  const lon = Number(root.longitude ?? root.lon ?? root.lng);
-  const alt = Number(root.altitude ?? root.alt ?? root.height);
-  const sats = Number(root.satellites ?? root.num_satellites ?? root.sats ?? root.satellites_used);
-  let accuracy = Number(root.hdop ?? root.eph ?? root.horizontal_accuracy);
-  if (!Number.isFinite(accuracy) && Array.isArray(root.position_covariance) && root.position_covariance.length >= 5) {
-    const varSum = Number(root.position_covariance[0]) + Number(root.position_covariance[4]);
-    if (Number.isFinite(varSum) && varSum >= 0) accuracy = Math.sqrt(varSum);
-  }
-  const rawStatus = root.fix_type ?? (typeof root.status === "object" ? root.status?.status : root.status);
-  let fixLabel = "No Fix";
-  let fixClass = "none";
-  if (typeof rawStatus === "string") {
-    const low = rawStatus.toLowerCase();
-    if (low.includes("rtk")) {
-      fixLabel = "RTK Fix";
-      fixClass = "fix";
-    } else if (low.includes("sbas") || low.includes("gbas") || low.includes("dgps")) {
-      fixLabel = "SBAS Fix";
-      fixClass = "sbas";
-    } else if (low.includes("fix") && !low.includes("no")) {
-      fixLabel = "3D Fix";
-      fixClass = "fix";
-    }
-  } else if (Number.isFinite(Number(rawStatus))) {
-    const code = Number(rawStatus);
-    if (code >= 2) {
-      fixLabel = "RTK Fix";
-      fixClass = "fix";
-    } else if (code === 1) {
-      fixLabel = "SBAS Fix";
-      fixClass = "sbas";
-    } else if (code === 0) {
-      fixLabel = "3D Fix";
-      fixClass = "fix";
-    }
-  } else if (Number.isFinite(lat) && Number.isFinite(lon)) {
-    fixLabel = "3D Fix";
-    fixClass = "fix";
-  }
-  return {
-    valid: Number.isFinite(lat) && Number.isFinite(lon),
-    lat: Number.isFinite(lat) ? lat : null,
-    lon: Number.isFinite(lon) ? lon : null,
-    alt: Number.isFinite(alt) ? alt : null,
-    sats: Number.isFinite(sats) ? sats : null,
-    accuracy: Number.isFinite(accuracy) ? accuracy : null,
-    fixLabel,
-    fixClass,
-  };
-}
-
 // ── Preferences & HUD options ──────────────────────────────────────────────
 
 function controlApplyPrefsToDom() {
@@ -1130,19 +1076,18 @@ function drawControlMiniMap(canvas, { grid, pose, clouds = [] }) {
   return true;
 }
 
-function drawControlGnssPlot(canvas, gnssState, isMain = false) {
+function drawControlGnssPlot(canvas, trail, data, isMain = false) {
   const context = gatewayFitCanvas(canvas);
   if (!context) return;
   const width = canvas.clientWidth;
   const height = canvas.clientHeight;
-  const trail = gnssState.trail || [];
   if (!trail.length) {
     if (isMain) {
       context.fillStyle = "rgba(156, 163, 175, 0.6)";
       context.font = "10.5px ui-monospace, SFMono-Regular, Menlo, monospace";
       context.textAlign = "center";
       context.textBaseline = "middle";
-      context.fillText(t("Waiting for data"), width / 2, height / 2);
+      context.fillText(t(data ? "No position to plot" : "Waiting for data"), width / 2, height / 2);
     } else {
       context.strokeStyle = "rgba(255, 255, 255, 0.08)";
       context.beginPath();
@@ -1201,8 +1146,8 @@ function drawControlGnssPlot(canvas, gnssState, isMain = false) {
   }
 
   const [cx, cy] = toPx(trail[trail.length - 1][0], trail[trail.length - 1][1]);
-  if (gnssState.last?.accuracy) {
-    const accR = Math.min(Math.max(4, gnssState.last.accuracy * scale), Math.min(width, height) * 0.4);
+  if (data?.valid && data.accuracy > 0) {
+    const accR = Math.min(Math.max(4, data.accuracy * scale), Math.min(width, height) * 0.4);
     context.fillStyle = "rgba(170, 123, 236, 0.16)";
     context.strokeStyle = "rgba(170, 123, 236, 0.5)";
     context.beginPath();
@@ -1211,7 +1156,7 @@ function drawControlGnssPlot(canvas, gnssState, isMain = false) {
     context.stroke();
   }
 
-  context.fillStyle = "#34d399";
+  context.fillStyle = data?.valid ? "#34d399" : "#9ca3af";
   context.beginPath();
   context.arc(cx, cy, isMain ? 5 : 3, 0, Math.PI * 2);
   context.fill();
@@ -1246,6 +1191,11 @@ function controlRailCategory(source) {
   return "data";
 }
 
+function controlCloseSensorSubscription(state) {
+  if (state.view) gatewayCloseView(state.view);
+  if (state.gnss?.qualityView) gatewayCloseView(state.gnss.qualityView);
+}
+
 function controlEnsureSensorSubscription(source) {
   let state = gatewayControl.sensorViews.get(source.id);
   const category = controlRailCategory(source);
@@ -1254,7 +1204,7 @@ function controlEnsureSensorSubscription(source) {
     state.source = source;
     return state;
   }
-  if (state?.view) gatewayCloseView(state.view);
+  if (state) controlCloseSensorSubscription(state);
 
   state = {
     id: source.id,
@@ -1266,7 +1216,7 @@ function controlEnsureSensorSubscription(source) {
     cloudFrame: null,
     sample: null,
     receivedAt: 0,
-    gnss: { originLat: null, originLon: null, trail: [], last: null },
+    gnss: { originLat: null, originLon: null, trail: [], rawFix: null },
   };
 
   if (category === "lidar" || category === "cloud") {
@@ -1295,8 +1245,8 @@ function controlEnsureSensorSubscription(source) {
   } else if (category === "gnss") {
     state.view = gatewayOpenView(source, {
       onSample(sample) {
-        const parsed = controlParseGnssSample(sample);
-        state.gnss.last = parsed;
+        state.gnss.rawFix = sample;
+        const parsed = gatewayParseGnssSample(sample);
         if (parsed.valid) {
           if (state.gnss.originLat === null) {
             state.gnss.originLat = parsed.lat;
@@ -1353,7 +1303,7 @@ function controlEnsureSensorSubscription(source) {
 function controlCleanupRemovedSensors(validIds) {
   for (const [id, state] of gatewayControl.sensorViews.entries()) {
     if (!validIds.has(id)) {
-      if (state.view) gatewayCloseView(state.view);
+      controlCloseSensorSubscription(state);
       gatewayControl.sensorViews.delete(id);
     }
   }
@@ -1385,6 +1335,11 @@ function controlRefreshAllSubscriptions() {
     if (cat === "cloud" || cat === "lidar" || cat === "gnss" || cat === "map" || cat === "data") {
       const sub = controlEnsureSensorSubscription(source);
       if (sub.view) gatewayRefreshView(sub.view, source, gatewayControl.request.signal);
+      if (cat === "gnss") {
+        gatewayRefreshGnssStatus(sub.gnss, gatewayGnssStatusSource(source, sources),
+          gatewayControl.request.signal, () => controlRepaintSensor(source.id));
+        controlRepaintSensor(source.id);
+      }
     }
   }
   controlCleanupRemovedSensors(needed);
@@ -1591,13 +1546,13 @@ function controlPaintMainSensor(state) {
     const canvas = host.querySelector(".control-main-sensor-canvas");
     if (canvas && state.sample) drawGatewayGrid(canvas, state.sample);
   } else if (state.category === "gnss") {
+    const data = gatewayGnssReading(state.gnss, state.source);
     const canvas = host.querySelector(".control-main-gnss-canvas");
-    if (canvas) drawControlGnssPlot(canvas, state.gnss, true);
-    const data = state.gnss.last;
+    if (canvas) drawControlGnssPlot(canvas, state.gnss.trail, data, true);
     const fixBadge = host.querySelector(".control-gnss-fix");
     if (fixBadge) {
       fixBadge.className = "control-gnss-fix " + (data ? data.fixClass : "");
-      fixBadge.textContent = data ? t(data.fixLabel) : t("Waiting for data");
+      fixBadge.textContent = data ? t(data.fixLabel) : "—";
     }
     const setVal = (key, val) => {
       const node = host.querySelector(`[data-gnss-stat="${key}"]`);
@@ -1606,7 +1561,9 @@ function controlPaintMainSensor(state) {
     setVal("lat", data?.lat !== null && data?.lat !== undefined ? data.lat.toFixed(6) + "°" : "—");
     setVal("lon", data?.lon !== null && data?.lon !== undefined ? data.lon.toFixed(6) + "°" : "—");
     setVal("alt", data?.alt !== null && data?.alt !== undefined ? data.alt.toFixed(1) + " m" : "—");
-    setVal("acc", data?.accuracy !== null && data?.accuracy !== undefined ? "±" + data.accuracy.toFixed(2) + " m" : "—");
+    setVal("acc", gatewayGnssAccuracyText(data) || "—");
+    setVal("hdop", data?.hdop?.toFixed(2) ?? "—");
+    setVal("data", gatewaySourceSampleStateText(state.source));
     setVal("sats", data?.sats !== null && data?.sats !== undefined ? String(data.sats) : "—");
     setVal("pts", String(state.gnss.trail.length));
   } else if (state.category === "data") {
@@ -1631,8 +1588,7 @@ function controlSampleText(source, sample) {
 
 function controlPaintSensorCard(card, state) {
   const source = state.source;
-  const dot = card.querySelector(".control-sensor-dot");
-  if (dot) dot.className = "control-sensor-dot " + (source?.status || "down");
+  controlPaintSensorStatus(card, source);
 
   if (state.category === "data") {
     const kv = card.querySelector(".control-mini-kv-grid");
@@ -1718,7 +1674,7 @@ function controlPaintSensorCard(card, state) {
       empty.title = source.decode_error || source.reason || "";
     }
   } else if (state.category === "gnss") {
-    const data = state.gnss.last;
+    const data = gatewayGnssReading(state.gnss, state.source);
     const fix = card.querySelector(".control-gnss-fix");
     const sats = card.querySelector(".control-gnss-sats");
     const accChip = card.querySelector(".control-gnss-acc");
@@ -1728,19 +1684,30 @@ function controlPaintSensorCard(card, state) {
     const canvas = card.querySelector(".control-gnss-mini-canvas");
     if (fix) {
       fix.className = "control-gnss-fix " + (data ? data.fixClass : "");
-      fix.textContent = data ? t(data.fixLabel) : t("Waiting");
+      fix.textContent = data ? t(data.fixLabel) : "—";
     }
     if (sats) {
       sats.textContent = data?.sats !== null && data?.sats !== undefined ? `${data.sats} sat` : "";
     }
     if (accChip) {
-      accChip.textContent = data?.accuracy !== null && data?.accuracy !== undefined ? `±${data.accuracy.toFixed(1)}m` : "";
+      accChip.textContent = gatewayGnssAccuracyText(data) || (data?.hdop != null ? `HDOP ${data.hdop.toFixed(1)}` : "");
     }
     if (latEl) latEl.textContent = data?.lat !== null && data?.lat !== undefined ? data.lat.toFixed(5) + "°" : "—";
     if (lonEl) lonEl.textContent = data?.lon !== null && data?.lon !== undefined ? data.lon.toFixed(5) + "°" : "—";
     if (altEl) altEl.textContent = data?.alt !== null && data?.alt !== undefined ? `${data.alt.toFixed(1)} m` : "—";
-    if (canvas) drawControlGnssPlot(canvas, state.gnss, false);
+    if (canvas) drawControlGnssPlot(canvas, state.gnss.trail, data);
   }
+}
+
+function controlPaintSensorStatus(card, source) {
+  const dot = card.querySelector(".control-sensor-dot");
+  dot.className = "control-sensor-dot " + (source.status || "down");
+  dot.title = gatewaySourceSummaryText(source);
+  const note = card.querySelector(".control-sensor-sample-state");
+  const sampleState = gatewaySourceSampleState(source);
+  note.hidden = !source.sample_state || sampleState === "available";
+  note.textContent = note.hidden ? "" : gatewaySourceSampleStateText(source);
+  note.title = source.decode_error || source.reason || "";
 }
 
 function controlActiveMainViewId(classified) {
@@ -1826,7 +1793,8 @@ function controlSyncTopMetaFromSource(source) {
     ? t(cockpitBridge.perception.roleLabels[source.kind] || source.kind) : String(source.kind || "");
   if (stateEl) {
     const st = cockpitBridge.perception.statusOf ? cockpitBridge.perception.statusOf(source.status) : (source.status || "down");
-    stateEl.textContent = cockpitBridge.perception.statusText ? t(cockpitBridge.perception.statusText[st]) : t(st);
+    stateEl.textContent = t(cockpitBridge.perception.statusText?.[st] || st);
+    stateEl.title = gatewaySourceSampleStateText(source);
     stateEl.dataset.state = st;
   }
 }
@@ -1961,8 +1929,10 @@ function controlRenderMainStage(classified) {
       const stats = [
         ["lat", "Latitude"],
         ["lon", "Longitude"],
-        ["alt", "Altitude"],
-        ["acc", "Accuracy"],
+        ["alt", "Ellipsoid height"],
+        ["acc", "Horizontal uncertainty"],
+        ["hdop", "HDOP"],
+        ["data", "Position samples"],
         ["sats", "Satellites"],
         ["pts", "Points"],
       ];
@@ -2074,7 +2044,9 @@ function controlBuildSensorCard(source) {
     body.append(kv);
   }
 
-  card.append(head, body);
+  const sampleState = gatewayEl("small", "control-sensor-sample-state");
+  sampleState.hidden = true;
+  card.append(head, body, sampleState);
   return card;
 }
 
@@ -2307,8 +2279,7 @@ function controlRenderSensorRail(classified) {
       const source = item.source;
       const img = card.querySelector(".control-sensor-card-img");
       const empty = card.querySelector(".control-sensor-card-empty");
-      const dot = card.querySelector(".control-sensor-dot");
-      if (dot) dot.className = "control-sensor-dot " + (source.status || "down");
+      controlPaintSensorStatus(card, source);
       const cam = controlSyncCameraImage(img, source, totalVisibleCameras);
       if (empty) {
         empty.hidden = cam.ready;
@@ -2621,9 +2592,7 @@ function stopGatewayControl() {
   gatewayControl.controllers = [];
   gatewayControl.controller = null;
 
-  for (const state of gatewayControl.sensorViews.values()) {
-    if (state.view) gatewayCloseView(state.view);
-  }
+  for (const state of gatewayControl.sensorViews.values()) controlCloseSensorSubscription(state);
   gatewayControl.sensorViews.clear();
 
   const camera = gatewayById("controlCamera");

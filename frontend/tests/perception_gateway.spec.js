@@ -278,6 +278,50 @@ test("Gateway renders a custom field view with optional contract labels and unit
   await expect(main.locator(".perception-view-state")).toContainText("Waiting for data");
 });
 
+test("GNSS separates position delivery, receiver solution, and HDOP", async ({ page }, testInfo) => {
+  let state = "never_received";
+  let solution = 2;
+  let receiverAge = 0;
+  let position = { latitude: null, longitude: null, "status.status": -1 };
+  const fix = { ...source("antenna-fix", "fields"), provider_id: "antenna",
+    contract_id: "robonix/primitive/gnss/fix", message_type: "sensor_msgs/msg/NavSatFix" };
+  const quality = { ...source("antenna-status", "fields"), provider_id: "antenna",
+    contract_id: "robonix/primitive/gnss/rtk_status" };
+  await mockGateway(page, () => ({ discovery_ok: true, controllers: [], sources: [
+    { ...fix, status: state === "available" ? "ready" : "waiting", sample_state: state,
+      last_sample_age_s: state === "never_received" ? null : 0 },
+    { ...quality, sample_state: "available", sample_age_s: receiverAge },
+  ] }), async () => {
+    await page.route("**/api/gateway/v1/sources/antenna-fix/snapshot", route => state === "available"
+      ? route.fulfill({ json: { fields: position } }) : route.fulfill({ status: 503, json: {} }));
+    await page.route("**/api/gateway/v1/sources/antenna-status/snapshot", route =>
+      route.fulfill({ json: { fields: { state: solution, satellites: 12, hdop: 0.82,
+        fix_stamp_valid: solution === 7, "fix_stamp.sec": 30, "fix_stamp.nanosec": 50 } } }));
+  });
+  await page.goto("/#perception");
+  await pick(page, "antenna-fix");
+  const main = page.locator("#gatewayMain");
+  const readout = label => main.locator(".readout").filter({ has: page.getByText(label, { exact: true }) });
+  await expect(readout("Position samples")).toContainText("No sample received");
+  await expect(readout("Position solution")).toContainText("No Fix");
+  state = "available";
+  await expect(readout("Position samples")).toContainText("Sample received");
+  await expect(readout("Position solution")).toContainText("No Fix");
+  position = { latitude: 31.25, longitude: 121.5, "status.status": 2,
+    "header.stamp.sec": 30, "header.stamp.nanosec": 50 };
+  solution = 7;
+  await expect(readout("Position solution")).toContainText("RTK Float");
+  await expect(readout("Latitude")).toContainText("31.250000");
+  await expect(readout("HDOP")).toContainText("0.82");
+  await expect(readout("Horizontal uncertainty")).toContainText("—");
+  await main.screenshot({ path: testInfo.outputPath("gnss-rtk-float.png") });
+  receiverAge = 10;
+  await expect(readout("Position solution")).toContainText("GBAS Fix");
+  state = "expired";
+  await expect(readout("Position samples")).toContainText("Last sample expired");
+  await expect(readout("Latitude")).toContainText("—");
+});
+
 test("Gateway renders PointCloud2 in a rotatable 3D view", async ({ page }) => {
   const layout = { width: 2, height: 1, point_step: 16, row_step: 32, frame_id: "map",
     is_bigendian: false, fields: [
@@ -423,8 +467,11 @@ test("Manual rendering validates mappings, persists the view, and restores autom
     contract_version: "1", render_kinds: ["fields", "pose", "rgb"], raw_available: true,
     message_fields: [{ name: "robot_pose", type: "Pose" }] };
   let reject = false;
+  let defaultFailed = false;
   let mappedRequests = 0;
-  await mockGateway(page, { sources: [custom], discovery_ok: true }, async (page) => {
+  await mockGateway(page, () => ({ discovery_ok: true, sources: [defaultFailed
+    ? { ...custom, status: "unavailable", sample_state: "invalid", reason: "Sample could not be decoded" }
+    : custom] }), async (page) => {
     await page.route("**/api/gateway/v1/sources/custom/snapshot**", (route) => {
       const url = new URL(route.request().url());
       if (url.searchParams.get("kind") === "pose") {
@@ -447,9 +494,13 @@ test("Manual rendering validates mappings, persists the view, and restores autom
   reject = false;
   await page.getByRole("button", { name: "Apply view", exact: true }).click();
   await expect(page.locator("#gatewayMain .view-pose")).toBeVisible();
+  defaultFailed = true;
+  await expect(page.locator("#perceptionStageMeta")).toContainText("Sample received");
+  await expect(page.locator("#gatewayMain .stage-banner")).toBeHidden();
   await page.reload();
   await expect(page.locator("#gatewayMain .view-pose")).toBeVisible();
   expect(mappedRequests).toBeGreaterThan(1);
+  defaultFailed = false;
   await page.getByText("Rendering", { exact: true }).click();
   await page.getByLabel("Render kind", { exact: true }).selectOption("");
   await page.getByRole("button", { name: "Apply view", exact: true }).click();
