@@ -103,7 +103,9 @@ class PanelPorts:
             target = base.replace("https://", "wss://", 1).replace("http://", "ws://", 1)
             query = f"?{connection.url.query}" if connection.url.query else ""
             await relay_websocket(connection, target + raw_path(connection.scope) + query,
-                                  duplex=True, panel_origin=origin)
+                                  duplex=True, panel_origin=origin,
+                                  connect_fn=self.app.state.gateway_websocket_connect,
+                                  extra_headers=self.app.state.gateway_authorization)
 
         return panel
 

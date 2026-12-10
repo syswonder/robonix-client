@@ -104,14 +104,23 @@ root ports.
 Configure Gateway for Studio Links, Perception and Control:
 
 ```bash
-robonix-client --robot-host ROBOT_IP --gateway-url http://ROBOT_IP:7870
+robonix-client --robot-host ROBOT_IP --gateway-url http://127.0.0.1:7870
 ```
 
 The Gateway URL can also be saved in Settings or supplied through
 `ROBONIX_CLIENT_GATEWAY_URL`. This flag/environment setting overrides the saved
 value. The address must be reachable from the Client backend; HTTP Panel and
 media URLs also need to be reachable from the browser. A remote browser cannot
-use the Client backend's loopback address to reach the robot.
+use the Client backend's loopback address to reach a direct Link.
+
+For a token-protected Gateway, set `ROBONIX_GATEWAY_TOKEN_FILE` to the path of
+the same token file used by Gateway. Set the endpoint explicitly through
+`--gateway-url` or `ROBONIX_CLIENT_GATEWAY_URL`. Client sends the token from its
+backend over HTTP requests and WebSocket handshakes. Use HTTPS for a remote
+endpoint, or use a loopback URL with an SSH tunnel. Restart Client after
+changing the token. The Gateway token authenticates the Client backend.
+If you expose the Client UI, protect its HTTP and WebSocket routes with an
+authenticated reverse proxy or restrict access to a trusted network or tunnel.
 
 In Perception, select an output source and open **Rendering** to choose a kind.
 Optional JSON field mappings adapt a custom message, for example

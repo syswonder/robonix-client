@@ -8,6 +8,8 @@ import os
 import re
 import time
 from contextlib import asynccontextmanager
+from ipaddress import ip_address
+from pathlib import Path as FilePath
 from typing import Annotated
 
 import httpx
@@ -16,7 +18,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Stre
 from pydantic import BaseModel, ConfigDict, FiniteFloat
 from websockets.asyncio.client import connect as websocket_connect
 
-from .api_common import proxy_http_request, relay_websocket as _relay_websocket
+from .api_common import NoRedirectWebSocket, proxy_http_request, relay_websocket as _relay_websocket
 from .panel_ports import PanelPorts
 
 router = APIRouter(prefix="/api/gateway/v1")
@@ -46,6 +48,30 @@ def gateway_url(saved: dict) -> str:
     return normalize_gateway_url(os.environ.get("ROBONIX_CLIENT_GATEWAY_URL", saved.get("gatewayUrl", "")))
 
 
+def gateway_credentials() -> tuple[httpx.URL | None, dict[str, str]]:
+    path = os.environ.get("ROBONIX_GATEWAY_TOKEN_FILE")
+    if path is None:
+        return None, {}
+    try:
+        token = FilePath(path).read_bytes().rstrip(b"\r\n")
+    except OSError as exc:
+        raise ValueError("Cannot read ROBONIX_GATEWAY_TOKEN_FILE") from exc
+    if not re.fullmatch(rb"[0-9a-fA-F]{64}", token):
+        raise ValueError("ROBONIX_GATEWAY_TOKEN_FILE must contain a 64-character hex token")
+    endpoint = normalize_gateway_url(os.environ.get("ROBONIX_CLIENT_GATEWAY_URL", ""))
+    if not endpoint:
+        raise ValueError("Using a Gateway token requires --gateway-url or ROBONIX_CLIENT_GATEWAY_URL")
+    url = httpx.URL(endpoint)
+    if url.scheme != "https":
+        try:
+            loopback = ip_address(url.host).is_loopback
+        except ValueError:
+            loopback = False
+        if not loopback:
+            raise ValueError("Using a Gateway token requires HTTPS or a loopback HTTP URL")
+    return url, {"Authorization": "Bearer " + token.decode("ascii")}
+
+
 class Velocity(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid", allow_inf_nan=False)
     linear_x: FiniteFloat
@@ -63,13 +89,25 @@ class Move(BaseModel):
 async def gateway_session(app):
     stream_limits = httpx.Limits(max_connections=128, max_keepalive_connections=32)
     control_limits = httpx.Limits(max_connections=32, max_keepalive_connections=8)
+    endpoint, authorization = gateway_credentials()
+
+    async def authenticate_gateway_request(request: httpx.Request):
+        if request.url.netloc != endpoint.netloc or request.url.scheme != endpoint.scheme:
+            raise httpx.RequestError("Gateway request does not match the configured origin", request=request)
+        request.headers.update(authorization)
+
+    hooks = {"request": [authenticate_gateway_request]} if endpoint is not None else None
     async with (
-        httpx.AsyncClient(trust_env=False, timeout=httpx.Timeout(4, read=5), limits=stream_limits) as client,
-        httpx.AsyncClient(trust_env=False, timeout=httpx.Timeout(1.5, connect=1.0), limits=control_limits) as control_client,
+        httpx.AsyncClient(trust_env=False, timeout=httpx.Timeout(4, read=5), limits=stream_limits,
+                          event_hooks=hooks) as client,
+        httpx.AsyncClient(trust_env=False, timeout=httpx.Timeout(1.5, connect=1.0), limits=control_limits,
+                          event_hooks=hooks) as control_client,
     ):
         app.state.control_target_key = os.urandom(32)
         app.state.gateway_http = client
         app.state.gateway_control_http = control_client
+        app.state.gateway_authorization = authorization
+        app.state.gateway_websocket_connect = NoRedirectWebSocket if authorization else websocket_connect
         app.state.gateway_timeouts = None
         app.state.gateway_catalog_lock = asyncio.Lock()
         app.state.panel_ports = PanelPorts(app)
@@ -472,8 +510,8 @@ async def relay_websocket(websocket: WebSocket, url: str, initial_payload=None, 
         url,
         initial_payload,
         duplex=duplex,
-        connect_fn=websocket_connect,
-        extra_headers=extra_headers,
+        connect_fn=websocket.app.state.gateway_websocket_connect,
+        extra_headers=(extra_headers or {}) | websocket.app.state.gateway_authorization,
     )
 
 

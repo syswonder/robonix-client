@@ -47,6 +47,74 @@ class GatewayApiTest(unittest.TestCase):
         self._env(ROBONIX_CLIENT_REVERSE_AUDIO="0",
                   ROBONIX_CLIENT_GATEWAY_URL=gateway_url)
 
+    def test_gateway_token_is_added_to_http_and_websocket(self):
+        self._default_env("https://gateway.test")
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / "gateway.token"
+            token = "a" * 64
+            path.write_text(token + "\n")
+            self._env(ROBONIX_GATEWAY_TOKEN_FILE=str(path))
+            authorization = "Bearer " + token
+
+            def upstream(request):
+                self.assertEqual(request.headers["authorization"], authorization)
+                if request.method == "POST":
+                    self.assertEqual(request.headers["x-robonix-control-id"], "driver")
+                    return httpx.Response(204)
+                if request.url.path.startswith("/panels/"):
+                    return httpx.Response(200, text="panel response")
+                return httpx.Response(200, json={})
+
+            class Upstream:
+                async def __aenter__(self):
+                    return self
+
+                async def __aexit__(self, *args):
+                    return None
+
+                def __aiter__(self):
+                    return self
+
+                async def __anext__(self):
+                    await asyncio.sleep(0.01)
+                    return "telemetry"
+
+            def connect(url, **kwargs):
+                self.assertEqual(url, "wss://gateway.test/api/v1/sources/ws")
+                self.assertEqual(kwargs["additional_headers"], {"Authorization": authorization})
+                return Upstream()
+
+            self._patch(gateway_api, "NoRedirectWebSocket", connect)
+            with TestClient(client_app.app) as client:
+                http = client_app.app.state.gateway_http
+                http._transport = httpx.MockTransport(upstream)
+                client_app.app.state.gateway_control_http._transport = httpx.MockTransport(upstream)
+                self.assertEqual(client.get("/api/gateway/v1/catalog").status_code, 200)
+                self.assertEqual(client.get("/panels/map/view/asset", headers={"Authorization": "browser"}).text, "panel response")
+                response = client.post("/api/gateway/v1/controllers/base/command",
+                                       headers={"Origin": "http://testserver", "X-Robonix-Control-ID": "driver"},
+                                       json={"linear_x": 0, "angular_z": 0})
+                self.assertEqual(response.status_code, 204)
+                with client.websocket_connect("/api/gateway/v1/sources/ws") as websocket:
+                    self.assertEqual(websocket.receive_text(), "telemetry")
+                self.assertNotIn(token, client.get("/api/defaults").text)
+                self._patch(client_app.app.state, "gateway_url", lambda: "https://other.test")
+                self.assertEqual(client.get("/api/gateway/v1/catalog").status_code, 502)
+
+    def test_gateway_token_requires_an_explicit_secure_endpoint(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / "gateway.token"
+            path.write_text("a" * 64)
+            self._env(ROBONIX_GATEWAY_TOKEN_FILE=str(path), ROBONIX_CLIENT_GATEWAY_URL="")
+            with self.assertRaisesRegex(ValueError, "requires --gateway-url"):
+                gateway_api.gateway_credentials()
+            self._env(ROBONIX_CLIENT_GATEWAY_URL="http://gateway.test")
+            with self.assertRaisesRegex(ValueError, "requires HTTPS"):
+                gateway_api.gateway_credentials()
+            self._env(ROBONIX_CLIENT_GATEWAY_URL="http://127.0.0.1:17870")
+            endpoint, _ = gateway_api.gateway_credentials()
+            self.assertEqual(endpoint.host, "127.0.0.1")
+
     def test_gateway_relay_and_command_origin(self):
         self._default_env()
         self._tmp_settings()

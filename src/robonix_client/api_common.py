@@ -32,6 +32,11 @@ _HOP_BY_HOP_HEADERS = frozenset({
 })
 
 
+class NoRedirectWebSocket(websocket_connect):
+    def process_redirect(self, exc: Exception) -> Exception:
+        return exc
+
+
 class ClientSettingsRequest(BaseModel):
     settings: dict[str, Any] = {}
 
