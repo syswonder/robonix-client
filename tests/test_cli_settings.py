@@ -25,10 +25,18 @@ class CliSettingsTest(unittest.IsolatedAsyncioTestCase):
                 "ROBONIX_ATLAS_ENDPOINT": "192.0.2.1:50091",
             }, clear=True), patch("sys.argv", ["robonix-client", *flags]), patch(
                 "robonix_client.cli.uvicorn.run"
-            ):
+            ) as mock_run:
                 self.assertEqual(main(), 0)
+                self.assertFalse(mock_run.call_args.kwargs["access_log"])
                 result = await defaults()
                 self.assertEqual(result["robotHost"], host)
                 self.assertEqual(result["atlasPort"], port)
                 self.assertEqual(result["atlasEndpoint"], f"{host}:{port}")
                 self.assertEqual(result["launchOverrides"], overrides)
+
+    def test_access_log_flag_opts_in(self):
+        with patch("sys.argv", ["robonix-client", "--access-log"]), patch(
+            "robonix_client.cli.uvicorn.run"
+        ) as mock_run:
+            self.assertEqual(main(), 0)
+            self.assertTrue(mock_run.call_args.kwargs["access_log"])

@@ -17,8 +17,9 @@ dependencies = [
   "grpcio>=1.83.0",
   "protobuf>=6.31.1",
   "pydantic>=2.8",
+  "httpx>=0.27",
   "PyYAML>=6.0",
-  "websockets>=13.0",
+  "websockets>=15.0",
 ]
 
 [project.optional-dependencies]
@@ -38,6 +39,7 @@ robonix_client = [
   "static/*.html",
   "static/*.css",
   "static/*.js",
+  "static/chunks/*.js",
   "proto/*.py",
   "proto/*.proto",
   "audio_device_server/*.py",

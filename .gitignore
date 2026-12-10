@@ -226,3 +226,10 @@ frontend/test-results/
 .vscode/
 .venv/
 .cursor/
+
+frontend/integration-results/
+frontend/webots-results/
+
+frontend/atlas-results/
+
+frontend/control-live-results/

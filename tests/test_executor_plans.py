@@ -1,3 +1,4 @@
+from channel_helpers import endpoint_mock
 from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, patch
@@ -22,8 +23,8 @@ class ExecutorPlansTest(unittest.IsolatedAsyncioTestCase):
         with (
             patch.object(
                 transport,
-                "discover_endpoint",
-                AsyncMock(return_value="robot:50061"),
+                "capability_endpoint",
+                endpoint_mock(AsyncMock(return_value="robot:50061")),
             ),
             patch.object(
                 transport, "_unary_unary", AsyncMock(return_value=response)
@@ -42,8 +43,8 @@ class ExecutorPlansTest(unittest.IsolatedAsyncioTestCase):
         with (
             patch.object(
                 transport,
-                "discover_endpoint",
-                AsyncMock(return_value="robot:50061"),
+                "capability_endpoint",
+                endpoint_mock(AsyncMock(return_value="robot:50061")),
             ),
             patch.object(
                 transport, "_unary_unary", AsyncMock(return_value=response)
@@ -61,7 +62,7 @@ class ExecutorPlansTest(unittest.IsolatedAsyncioTestCase):
             details="Deadline Exceeded",
         )
         cases = [
-            # (discover_endpoint behavior, _unary_unary behavior, reason, endpoint)
+            # (capability_endpoint behavior, _unary_unary behavior, reason, endpoint)
             (AsyncMock(side_effect=deadline), AsyncMock(), "atlas_unreachable", "robot:50051"),
             (
                 AsyncMock(side_effect=transport.RobonixApiError("no provider found")),
@@ -85,7 +86,7 @@ class ExecutorPlansTest(unittest.IsolatedAsyncioTestCase):
         for discover, unary, reason, endpoint in cases:
             with self.subTest(reason=reason):
                 with (
-                    patch.object(transport, "discover_endpoint", discover),
+                    patch.object(transport, "capability_endpoint", endpoint_mock(discover)),
                     patch.object(transport, "_unary_unary", unary),
                 ):
                     with self.assertRaises(transport.ExecutorQueryError) as caught:

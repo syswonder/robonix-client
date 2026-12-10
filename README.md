@@ -88,7 +88,91 @@ Explicit `--robot-host` and `--atlas-port` values override their saved settings
 for this launch without changing them. Omit either flag to use its saved value
 or, if none is saved, its default.
 
-Most users only need `--robot-host`.
+Text, voice and Vitals use `--robot-host`; the Gateway workspaces also need
+`--gateway-url` or its saved setting.
+
+## Gateway views and Panel routes
+
+Studio can manage a shared, in-memory Link directory on Gateway. Changes appear
+in every Client connected to that Gateway and reset when Gateway restarts. Manual
+HTTP links support direct URLs and proxied upstreams entered as a host and port,
+for example `127.0.0.1:50107`. Studio embeds direct links like its registered
+HTTP Links. The address must be reachable from Gateway for proxy Links. Gateway
+proxies page resources and APIs, while Client serves those panels from dedicated
+root ports.
+
+Configure Gateway for Studio Links, Perception and Control:
+
+```bash
+robonix-client --robot-host ROBOT_IP --gateway-url http://127.0.0.1:7870
+```
+
+The Gateway URL can also be saved in Settings or supplied through
+`ROBONIX_CLIENT_GATEWAY_URL`. This flag/environment setting overrides the saved
+value. The address must be reachable from the Client backend; HTTP Panel and
+media URLs also need to be reachable from the browser. A remote browser cannot
+use the Client backend's loopback address to reach a direct Link.
+
+For a token-protected Gateway, set `ROBONIX_GATEWAY_TOKEN_FILE` to the path of
+the same token file used by Gateway. Set the endpoint explicitly through
+`--gateway-url` or `ROBONIX_CLIENT_GATEWAY_URL`. Client sends the token from its
+backend over HTTP requests and WebSocket handshakes. Use HTTPS for a remote
+endpoint, or use a loopback URL with an SSH tunnel. Restart Client after
+changing the token. The Gateway token authenticates the Client backend.
+If you expose the Client UI, protect its HTTP and WebSocket routes with an
+authenticated reverse proxy or restrict access to a trusted network or tunnel.
+
+In Perception, select an output source and open **Rendering** to choose a kind.
+Optional JSON field mappings adapt a custom message, for example
+`{"pose":"robot_pose"}` or `{"$":"frame"}` for a nested image. **Apply view**
+checks a fresh sample before saving; **Automatic** restores the Gateway default.
+Selections are saved by the Client server, keyed by Gateway, provider, contract
+and version. Existing browser-local render settings are migrated on first use.
+This menu applies to subscribable
+sources; RPCs remain on-demand calls. Standard camera snapshot queries have
+their own Capture view. Manual views require a Gateway version that advertises `render_kinds`.
+
+The available Map and Status overviews appear above the grouped sources.
+On first use, Perception prefers a ready camera, then an idle camera it can activate,
+then a ready overview. A previously selected view takes priority when present.
+The map preset lets you select the source for the robot pose, laser scan, point
+cloud and occupancy grid. It prefers the mapping service's occupancy grid over
+a navigation costmap when both are available. Hiding a layer releases its map subscription.
+Other visible previews can continue using the same source. Layers with a declared `map` frame are displayed
+without another transform. Other frames are transformed to `map` using Gateway's
+TF lookup at the sample timestamp. Layers without a usable frame, timestamp or
+transform are omitted and an alignment status is shown. Scene regions or objects
+without a declared frame cannot be aligned; non-map scene data also requires a
+ROS sample timestamp. This currently requires ROS TF; manual and non-ROS
+transform configuration is not implemented.
+
+HTTP pages in Studio offer **Direct** and **Proxy** under **Connection route**.
+Proxy is the default. Direct uses the address published by Gateway. If a direct
+page fails to load, Studio offers a switch back to Proxy. Route preferences stay
+in this browser. Switching routes reloads the page without transferring its
+session. RTSP and VNC use their video and desktop bridges.
+
+Control provides keyboard and joystick motion, controller selection and speed
+presets. Control options select single- or dual-joystick mode. In dual mode the
+left stick commands forward and lateral motion, and the right stick commands
+rotation; lateral movement requires a configured Gateway controller limit. Continuous controllers have initial priority; the selector is locked
+during teleoperation. Deployment velocity limits gate continuous controllers;
+bounded move uses the Gateway's advertised steps and does not support cancellation.
+Standard camera snapshot queries appear in Perception with a Capture button.
+Custom RPC and server-stream contracts require explicit Gateway
+`read_only_contracts` configuration; subscribed perception sources do not. Generic write
+operations and arm, gripper and hand controls are not exposed by Gateway.
+
+With Gateway configured, an empty Studio offers **Add tool** to users who can manage
+Links and **Refresh directory** to other users. A failed directory request reports
+the disconnection and keeps an already open panel in place. Client does not scan ports as a fallback.
+Without Gateway, Studio retains its legacy scanner using Robot Host; Perception
+and Control ask for Gateway configuration. The legacy scanner's guessed ports
+and titles do not participate in Link registration or route selection.
+
+Gateway architecture, configuration and deployment acceptance are documented in
+the Robonix checkout under `services/client_gateway/`. Source/frontend testing
+instructions are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Connecting to a Robonix Machine
 
@@ -259,8 +343,7 @@ discovers and combines these robot-local contracts through Atlas:
 
 The 3D view uses a model URL when the Soma description provides one, then a
 URDF with browser-renderable visual geometry, and finally a procedural renderer
-selected from robot family and component types. The current `dev-next`
-`get_urdf` contract returns only `robot_id` and `urdf_xml`; it does not attach
+selected from robot family and component types. The `get_urdf` contract returns only `robot_id` and `urdf_xml`; it does not attach
 mesh or texture files. A URDF whose relative resources are unavailable therefore
 falls back to the procedural renderer. The same-origin resource route remains
 available for a future contract that explicitly supplies those assets.
@@ -276,13 +359,13 @@ Vitals persists hardware, module, and provider incidents in
 center until an operator confirms it as resolved. Active incidents cannot be
 cleared manually, and resolved incidents remain available in alert history.
 
-The compiled browser bundle is committed under `src/robonix_client/static`, so
+The compiled browser bundles and shared ESM chunks are committed under `src/robonix_client/static`, so
 Node.js is not required to run the Python package. To rebuild or test the
 Vitals frontend after changing `frontend/src/vitals.js`:
 
 ```bash
 cd frontend
-npm install
+npm ci
 npm run build
 npm run test:visual
 ```
@@ -323,6 +406,26 @@ The bridge-specific endpoint is discovered through the optional
 `robonix/primitive/audio/bridge_info` capability. Normal robot-local audio
 drivers do not need that capability.
 
+## Atlas channel ownership
+
+Each Client process uses `robonix-client/gui/<pid>-<random>` as its consumer ID.
+Discovery caches provider IDs for 30 seconds. Each operation opens an Atlas
+channel and releases it when the operation finishes; a stream holds its channel
+until it ends or is cancelled. Browser disconnects cancel even silent upstream
+streams; Vitals continues monitoring alerts across page navigation. Unary calls still share pooled gRPC connections.
+An explicitly configured Liaison endpoint connects directly without an Atlas channel.
+
+The Client permits at most 128 active, opening or failed-release registrations
+per event loop. Failed releases are logged and retried up to three times during
+normal operation. Retained IDs count toward that limit; shutdown attempts cleanup
+again. Connect results that arrive after caller cancellation are also released.
+
+Atlas does not expire registrations when a Client process exits. A forced kill
+or a lost Connect response can still leave registrations behind. Inspect the
+consumer ID and stop its Client before using Atlas's existing
+`DisconnectCapability` RPC to remove historical records. Do not remove records
+belonging to a running Client or another consumer.
+
 ## Troubleshooting
 
 - **Client page does not open:** check that `robonix-client` is running on
@@ -349,3 +452,28 @@ drivers do not need that capability.
 ## Related
 
 - Robonix core: <https://github.com/syswonder/robonix>
+
+
+### Control across robot deployments
+
+Speed presets use 30%, 65% and 100% of the controller's advertised limits.
+The safe preset also retains ceilings of 0.25 m/s and 0.5 rad/s.
+Custom speeds stay within the same controller limits. Client locks controllers
+without a complete set of limits from Gateway. Bounded steps use the advertised
+distance and angle. Client keeps an unconfirmed move in the current browser tab
+across reloads and asks the operator to verify it before rearming that provider,
+including after a Gateway restart.
+The control HUD distinguishes command velocity from measured odometry for the
+selected provider and marks expired measurements unavailable. IMU cards show
+roll and pitch. Hidden odometry cards still feed the selected controller's
+measured-velocity HUD; page exit closes the subscriptions.
+
+Perception and Control share saved render-kind and field-mapping preferences.
+Changing a representation reconnects its subscription. Source errors retain
+their missing-data, stale-data or decode-failure explanation.
+
+Client sends a distinct control ID per armed operation. Gateway enforces
+provider ownership, limits and a continuous-command timeout. Bounded steps
+explicitly show that cancellation is unavailable; leaving keyboard mode does
+not claim to cancel a submitted step. These protections require an updated
+Gateway and do not replace a robot's own motion watchdog.
