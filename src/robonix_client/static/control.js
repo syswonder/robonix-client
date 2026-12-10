@@ -70,21 +70,23 @@ const directionKeys = {
 // ── Pure helpers (also unit-tested directly) ───────────────────────────────
 
 function controlEffectiveLimits(controller, speedPreset = gatewayControl.speedPreset) {
+  const maxLinear = controller?.limits?.linear_x_max_mps ?? 0;
+  const maxAngular = controller?.limits?.angular_z_max_rad_s ?? 0;
+  const maxLateral = controller?.limits?.linear_y_max_mps ?? 0;
   if (speedPreset === "custom") {
     const speeds = gatewayControl.prefs.customSpeeds;
     const custom = controller?.id && Object.hasOwn(speeds, controller.id) ? speeds[controller.id] : null;
     if (custom && [custom.linear, custom.angular].every(value => Number.isFinite(value) && value >= 0)
         && (custom.lateral === undefined || (Number.isFinite(custom.lateral) && custom.lateral >= 0))) {
-      return { ...custom, lateral: controlCanStrafe(controller) ? custom.lateral ?? 0 : 0 };
+      return { linear: Math.min(custom.linear, maxLinear), angular: Math.min(custom.angular, maxAngular),
+        lateral: Math.min(custom.lateral ?? 0, maxLateral) };
     }
     speedPreset = "safe";
   }
-  const maxLinear = controller?.limits?.linear_x_max_mps ?? 0.25;
-  const maxAngular = controller?.limits?.angular_z_max_rad_s ?? 0.5;
   const fraction = speedPreset === "fast" ? 1 : speedPreset === "medium" ? 0.65 : 0.3;
   return {
     linear: Math.min(maxLinear * fraction, speedPreset === "safe" ? 0.25 : maxLinear),
-    lateral: Math.min((controller?.limits?.linear_y_max_mps ?? 0) * fraction, speedPreset === "safe" ? 0.25 : (controller?.limits?.linear_y_max_mps ?? 0)),
+    lateral: Math.min(maxLateral * fraction, speedPreset === "safe" ? 0.25 : maxLateral),
     angular: Math.min(maxAngular * fraction, speedPreset === "safe" ? 0.5 : maxAngular),
   };
 }
@@ -365,6 +367,13 @@ function updateGatewayDriveButton() {
   const button = gatewayById("gatewayDrive");
   const armed = Boolean(gatewayControl.drive);
   button.disabled = gatewayControl.stopping || (!gatewayControl.controller && !armed);
+  const locked = gatewayControl.lockedControllers?.[0];
+  button.title = !gatewayControl.controller && locked ? t(controllerLockReason(locked)) : "";
+  if (!armed && !gatewayControl.stopping) {
+    const controller = gatewayControl.controller || locked;
+    const pending = controller && getPendingMove(controller);
+    if (pending) gatewayById("gatewayDriveStatus").textContent = t(pendingMoveMessage(pending));
+  }
   const label = button.querySelector(".control-arm-label");
   const touchUi = isTouchControlUi();
   const text = touchUi
@@ -585,23 +594,60 @@ function pumpGatewayDrive(drive) {
   });
 }
 
+const pendingMoves = new Map();
+
+function pendingMoveKey(controller) {
+  return JSON.stringify(["robonix.pendingMove", state.settings.gatewayUrl, controller.provider_id || controller.id]);
+}
+
+function getPendingMove(controller) {
+  const key = pendingMoveKey(controller);
+  if (pendingMoves.has(key)) return pendingMoves.get(key);
+  try { return JSON.parse(sessionStorage.getItem(key)); }
+  catch (_) { return null; }
+}
+
+function savePendingMove(key, request) {
+  pendingMoves.set(key, request);
+  try {
+    if (request) sessionStorage.setItem(key, JSON.stringify(request));
+    else sessionStorage.removeItem(key);
+  } catch (_) {}
+}
+
+function pendingMoveMessage(request) {
+  const deployment = gatewayControl.catalog?.deployment_id;
+  return deployment && deployment !== request.deployment_id
+    ? "Gateway restarted. Verify the previous move before driving."
+    : "Move result is unconfirmed. Verify the robot before driving.";
+}
+
 function gatewayDriveStep(drive, direction) {
   if (drive.mode !== "move" || drive.pending) return;
-  const step = drive.controller.steps || { forward_m: 0.1, rotate_deg: 15 };
+  const step = drive.controller.steps;
+  if (!step || !drive.deploymentId) return;
   const command = direction === "forward" ? { forward_m: step.forward_m, rotate_deg: 0 }
     : direction === "back" ? { forward_m: -step.forward_m, rotate_deg: 0 }
       : direction === "left" ? { forward_m: 0, rotate_deg: step.rotate_deg }
         : { forward_m: 0, rotate_deg: -step.rotate_deg };
+  const nonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), value => value.toString(16).padStart(2, "0")).join("");
+  const request = { ...command, request_id: `${Date.now()}-${nonce}`, deployment_id: drive.deploymentId };
+  const key = pendingMoveKey(drive.controller);
+  savePendingMove(key, request);
   gatewayById("gatewayDriveStatus").textContent = t("Executing bounded step; cancellation is unavailable");
   drive.pending = fetch(drive.path, {
     method: "POST",
     headers: drive.headers,
-    body: JSON.stringify(command),
+    body: JSON.stringify(request),
   }).then(async (response) => {
     if (!response.ok) {
       const body = await response.json().catch(() => ({}));
+      if ([403, 404, 413, 422, 429].includes(response.status) || body.detail?.startsWith?.("Move was not submitted:")) {
+        savePendingMove(key, null);
+      }
       throw new Error(body.detail || t("Move rejected"));
     }
+    savePendingMove(key, null);
     gatewayById("gatewayDriveStatus").textContent = t("Move completed");
   }).catch((error) => {
     if (gatewayControl.drive === drive) stopGatewayDrive(true);
@@ -635,9 +681,16 @@ function armGatewayDrive() {
   if (gatewayControl.drive) return gatewayControl.drive;
   const controller = gatewayControl.controller;
   if (!controller || gatewayControl.stopping || document.hidden) return null;
+  const pending = getPendingMove(controller);
+  if (pending) {
+    const message = t(pendingMoveMessage(pending)) + "\n\n" + t("Have you verified the previous move on the robot?");
+    if (!window.confirm(message)) return null;
+    savePendingMove(pendingMoveKey(controller), null);
+  }
   const controlId = getSessionId();
   const drive = {
     controller,
+    deploymentId: gatewayControl.catalog?.deployment_id,
     controlId,
     headers: { "Content-Type": "application/json", "X-Robonix-Control-ID": controlId,
       ...(controller.control_target ? { "X-Robonix-Control-Target": controller.control_target } : {}) },
@@ -2302,11 +2355,16 @@ function controlRenderSensors() {
 
 // ── Popover Renderers ──────────────────────────────────────────────────────
 
+function controllerLockReason(entry) {
+  return entry.reason || (!controllerHasLimits(entry) ? "Controller limits are not configured" : "Unavailable");
+}
+
 function controlRenderControllerMenu() {
   const menu = gatewayById("gatewayControllerMenu");
   if (!menu) return;
   menu.replaceChildren();
-  const list = gatewayControl.controllers || [];
+  const locked = gatewayControl.lockedControllers || [];
+  const list = [...(gatewayControl.controllers || []), ...locked];
   if (!list.length) {
     menu.append(gatewayEl("div", "control-popover-empty", t("No chassis controller is ready")));
     return;
@@ -2314,14 +2372,15 @@ function controlRenderControllerMenu() {
   for (const entry of list) {
     const item = gatewayEl("button", "control-dropdown-item");
     item.type = "button";
+    item.disabled = locked.includes(entry);
     item.setAttribute("role", "option");
     const selected = gatewayControl.controller?.id === entry.id;
     item.setAttribute("aria-selected", String(selected));
     const main = gatewayEl("div", "control-dropdown-item-main");
     main.append(gatewayEl("span", "control-dropdown-item-title", entry.title || entry.id));
-    const subText = entry.control_mode === "move"
-      ? `${entry.steps?.forward_m ?? 0.1} m · ${entry.steps?.rotate_deg ?? 15}°`
-      : `${entry.limits?.linear_x_max_mps ?? 0.25} m/s · ${entry.limits?.angular_z_max_rad_s ?? 0.5} rad/s`;
+    const subText = item.disabled ? t(controllerLockReason(entry)) : entry.control_mode === "move"
+      ? `${entry.steps.forward_m} m · ${entry.steps.rotate_deg}°`
+      : `${entry.limits.linear_x_max_mps} m/s · ${entry.limits.angular_z_max_rad_s} rad/s`;
     main.append(gatewayEl("span", "control-dropdown-item-sub", subText));
     const tag = gatewayEl("span", "control-dropdown-item-tag", t(entry.control_mode === "move" ? "Step" : "Continuous"));
     item.append(main, tag);
@@ -2370,6 +2429,7 @@ function controlRenderOptionsPopover() {
   const controller = gatewayControl.controller;
   customForm.hidden = !controller || controller.control_mode === "move" || gatewayControl.speedPreset !== "custom";
   const values = controlEffectiveLimits(controller, "custom");
+  const maxima = controlEffectiveLimits(controller, "fast");
   const fields = [["linear", "Forward and reverse (m/s)"], ["angular", "Turning (rad/s)"]];
   if (controlCanStrafe(controller)) fields.push(["lateral", "Sideways (m/s)"]);
   const inputs = new Map();
@@ -2378,6 +2438,7 @@ function controlRenderOptionsPopover() {
     const input = gatewayEl("input");
     input.type = "number";
     input.min = "0";
+    input.max = String(maxima[axis]);
     input.step = "any";
     input.required = true;
     input.value = values[axis];
@@ -2392,7 +2453,7 @@ function controlRenderOptionsPopover() {
     event.preventDefault();
     if (!controller || gatewayControl.controller?.id !== controller.id) return;
     const speeds = Object.fromEntries([...inputs].map(([axis, input]) => [axis, input.valueAsNumber]));
-    if (!Object.values(speeds).every(value => Number.isFinite(value) && value >= 0)) return;
+    if (!Object.entries(speeds).every(([axis, value]) => Number.isFinite(value) && value >= 0 && value <= maxima[axis])) return;
     gatewayControl.prefs.customSpeeds = { ...gatewayControl.prefs.customSpeeds, [controller.id]: { lateral: 0, ...speeds } };
     saveWorkspacePreferences();
     controlClosePopovers(true);
@@ -2439,7 +2500,8 @@ function controlRenderOptionsPopover() {
     popover.append(railRow);
   }
 
-  const controllers = gatewayControl.controllers || [];
+  const locked = gatewayControl.lockedControllers || [];
+  const controllers = [...(gatewayControl.controllers || []), ...locked];
   if (controllers.length > 0 && isControlMobileViewport()) {
     const ctrlRow = gatewayEl("div", "control-options-row");
     ctrlRow.append(gatewayEl("span", "control-options-row-label", t("Controller")));
@@ -2448,8 +2510,9 @@ function controlRenderOptionsPopover() {
       const selected = gatewayControl.controller?.id === entry.id;
       const btn = gatewayEl("button", selected ? "on" : "", entry.title || entry.id);
       btn.type = "button";
-      btn.disabled = Boolean(gatewayControl.drive);
+      btn.disabled = Boolean(gatewayControl.drive) || locked.includes(entry);
       btn.setAttribute("aria-pressed", String(selected));
+      if (locked.includes(entry)) btn.append(gatewayEl("span", "control-dropdown-item-sub", t(controllerLockReason(entry))));
       btn.addEventListener("click", () => {
         if (gatewayControl.drive) return;
         gatewayControl.prefs.controllerId = entry.id;
@@ -2491,33 +2554,40 @@ function controlSyncControllerSelect(enabled) {
     select.hidden = enabled.length <= 1;
     select.value = gatewayControl.controller?.id || "";
   }
-  if (wrap) wrap.hidden = !enabled.length;
-  if (label) label.textContent = gatewayControl.controller?.title || gatewayControl.controller?.id || "";
+  const controller = gatewayControl.controller || gatewayControl.lockedControllers?.[0];
+  if (wrap) wrap.hidden = !controller;
+  if (label) label.textContent = controller?.title || controller?.id || "";
   if (gatewayControl.openPopover === "controller") controlRenderControllerMenu();
 }
 
 function controlApplyCatalog(catalog) {
   if (typeof gatewayConfigureMux === "function") gatewayConfigureMux(catalog);
+  const previous = gatewayControl.controller;
+  const previousControllers = gatewayControl.catalog?.controllers;
   gatewayControl.catalog = catalog;
   const selection = selectControllers(catalog, gatewayControl.prefs.controllerId, gatewayControl.drive?.controller);
   const enabled = gatewayControl.controllers = selection.enabled;
-  const previousId = gatewayControl.controller?.id;
+  gatewayControl.lockedControllers = selection.locked;
   gatewayControl.controller = selection.controller;
-  if (gatewayControl.openPopover === "options" && previousId !== selection.controller?.id) {
+  if (gatewayControl.openPopover === "options" && (previous?.id !== selection.controller?.id
+      || JSON.stringify(previous?.limits) !== JSON.stringify(selection.controller?.limits)
+      || (isControlMobileViewport() && JSON.stringify(previousControllers) !== JSON.stringify(catalog.controllers)))) {
     controlRenderOptionsPopover();
   }
-  if (selection.lostArmed) stopGatewayDrive(true);
+  if (selection.lostArmed || (gatewayControl.drive && gatewayControl.drive.deploymentId !== catalog.deployment_id)) stopGatewayDrive(true);
   else if (gatewayControl.drive) gatewayControl.drive.controller = selection.controller;
   controlSyncControllerSelect(enabled);
   controlRenderSensors();
   controlRefreshAllSubscriptions();
   updateGatewayDriveButton();
-  gatewayById("gatewayControlStatus").textContent = !catalog.discovery_ok ? t("Atlas discovery unavailable") : "";
+  gatewayById("gatewayControlStatus").textContent = !catalog.discovery_ok ? t("Atlas discovery unavailable")
+    : !selection.controller && selection.locked.length ? t(controllerLockReason(selection.locked[0])) : "";
 }
 
 function controlApplyOffline(message, { fromPerception = false } = {}) {
   gatewayControl.catalog = null;
   gatewayControl.controllers = [];
+  gatewayControl.lockedControllers = [];
   gatewayControl.controller = null;
   stopGatewayDrive(true);
   controlSyncControllerSelect([]);

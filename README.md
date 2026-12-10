@@ -458,6 +458,11 @@ belonging to a running Client or another consumer.
 
 Speed presets use 30%, 65% and 100% of the controller's advertised limits.
 The safe preset also retains ceilings of 0.25 m/s and 0.5 rad/s.
+Custom speeds stay within the same controller limits. Client locks controllers
+without a complete set of limits from Gateway. Bounded steps use the advertised
+distance and angle. Client keeps an unconfirmed move in the current browser tab
+across reloads and asks the operator to verify it before rearming that provider,
+including after a Gateway restart.
 The control HUD distinguishes command velocity from measured odometry for the
 selected provider and marks expired measurements unavailable. IMU cards show
 roll and pitch. Hidden odometry cards still feed the selected controller's

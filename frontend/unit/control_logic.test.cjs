@@ -153,7 +153,7 @@ test("GNSS sample parser handles NavSatFix covariance and fields wrapper", () =>
 test("speed presets remain ordered at Go2, TIAGo and low controller ceilings", () => {
   const api = loadControlContext();
   for (const max of [.01, .25, .8, 10]) {
-    const controller = { limits: { linear_x_max_mps: max, angular_z_max_rad_s: max*2 } };
+    const controller = { limits: { linear_x_max_mps: max, linear_y_max_mps: 0, angular_z_max_rad_s: max*2 } };
     const presets = ["safe", "medium", "fast"].map(p => api.controlEffectiveLimits(controller,p));
     assert.ok(presets[0].linear < presets[1].linear);
     assert.ok(presets[1].linear < presets[2].linear);
@@ -162,9 +162,11 @@ test("speed presets remain ordered at Go2, TIAGo and low controller ceilings", (
     assert.equal(api.controlEffectiveLimits(controller, "custom").linear, presets[0].linear);
   }
   api.gatewayControl.prefs.customSpeeds.base = { linear: .4, lateral: 0, angular: .7 };
-  const custom = api.controlEffectiveLimits({ id: "base", limits: { linear_x_max_mps: .25, angular_z_max_rad_s: .5 } }, "custom");
-  assert.equal(custom.linear, .4);
-  assert.equal(custom.angular, .7);
+  const custom = api.controlEffectiveLimits({
+    id: "base", limits: { linear_x_max_mps: .25, linear_y_max_mps: 0, angular_z_max_rad_s: .5 },
+  }, "custom");
+  assert.equal(custom.linear, .25);
+  assert.equal(custom.angular, .5);
 });
 
 
@@ -209,9 +211,25 @@ test("map preference overrides automatic grid selection and survives an unavaila
 
 test("an armed selection is lost when the same controller registers again", () => {
   const { selectControllers } = loadControlContext();
-  const old = {id: "base", registration_id: "old", command_path: "/api/v1/controllers/base/command", status: "ready"};
+  const old = {id: "base", registration_id: "old", command_path: "/api/v1/controllers/base/command", status: "ready",
+    limits: { linear_x_max_mps: 0.3, linear_y_max_mps: 0, angular_z_max_rad_s: 0.6 }};
   const current = {...old, registration_id: "new"};
-  assert.equal(selectControllers({discovery_ok: true, controllers: [current]}, "base", old).lostArmed, true);
+  const selection = selectControllers({ discovery_ok: true, controllers: [current] }, "base", old);
+  assert.equal(selection.controller, current);
+  assert.equal(selection.lostArmed, true);
+});
+
+test("controller selection keeps incomplete limits locked", () => {
+  const { selectControllers } = loadControlContext();
+  const twist = { id: "base", status: "ready", command_path: "/api/v1/controllers/base/command",
+    limits: { linear_x_max_mps: 0.3, angular_z_max_rad_s: 0.6 } };
+  const move = { id: "step", status: "ready", control_mode: "move", command_path: "/api/v1/controllers/step/move",
+    steps: { forward_m: 0.1 } };
+  const selection = selectControllers({
+    discovery_ok: true, deployment_id: "fixture-deployment", controllers: [twist, move],
+  });
+  assert.equal(selection.controller, null);
+  assert.equal(selection.locked.length, 2);
 });
 
 test("hiding a subscribed IMU closes its socket while it remains in the catalog", () => {
@@ -334,7 +352,7 @@ test("drive teleoperation uses command_ws_path WebSocket and falls back to HTTP 
     command_path: "/api/v1/controllers/base/command",
     command_ws_path: "/api/v1/controllers/base/ws",
     control_target: "tok-1",
-    limits: { linear_x_max_mps: 0.5, angular_z_max_rad_s: 1.0 },
+    limits: { linear_x_max_mps: 0.5, linear_y_max_mps: 0, angular_z_max_rad_s: 1.0 },
   };
   const drive = api.armGatewayDrive();
   assert.equal(sockets.length, 1);

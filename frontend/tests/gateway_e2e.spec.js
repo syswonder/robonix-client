@@ -1,4 +1,5 @@
 const { test, expect } = require("@playwright/test");
+const { randomUUID } = require("node:crypto");
 const gateway = "http://127.0.0.1:18870";
 let catalog;
 const item = (contract, group = "sources") => catalog[group].find(s => s.contract_id === contract);
@@ -8,8 +9,16 @@ test.beforeEach(async ({ page, request }) => {
     data: { version: 1, perception: {}, controls: {} },
   });
   expect(reset.ok()).toBeTruthy();
-  await request.post(gateway + "/fixture/state", { data: { paused: false, move_error: false, move_delay_s: 0, imu_orientation: true, max_streams: 2 } });
-  catalog = await (await request.get("/api/gateway/v1/catalog")).json();
+  const registration = randomUUID();
+  await request.post(gateway + "/fixture/state", { data: {
+    paused: false, move_error: false, move_delay_s: 0, imu_orientation: true, max_streams: 2,
+    registration,
+  } });
+  await expect.poll(async () => {
+    catalog = await (await request.get("/api/gateway/v1/catalog")).json();
+    return catalog.controllers.length > 0
+      && catalog.controllers.every(controller => controller.registration_id === registration && !controller.control_busy);
+  }).toBe(true);
   await page.addInitScript(() => localStorage.setItem("robonix.lang", "en"));
 });
 
@@ -138,7 +147,7 @@ test("bounded move succeeds and reports driver failure", async ({ page, request 
   await expect(page.locator("#gatewayDriveStatus")).toHaveText("Move completed");
   await request.post(gateway + "/fixture/state", { data: { move_error: true } });
   await page.keyboard.press("s");
-  await expect(page.locator("#gatewayDriveStatus")).toContainText("motor unavailable");
+  await expect(page.locator("#gatewayDriveStatus")).toContainText("Move result is unconfirmed");
   await page.keyboard.press("Escape");
 });
 

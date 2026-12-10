@@ -15,7 +15,7 @@ from typing import Annotated
 import httpx
 from fastapi import APIRouter, HTTPException, Path, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
-from pydantic import BaseModel, ConfigDict, FiniteFloat
+from pydantic import BaseModel, ConfigDict, Field, FiniteFloat
 from websockets.asyncio.client import connect as websocket_connect
 
 from .api_common import NoRedirectWebSocket, proxy_http_request, relay_websocket as _relay_websocket
@@ -83,6 +83,8 @@ class Move(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid", allow_inf_nan=False)
     forward_m: FiniteFloat = 0.0
     rotate_deg: FiniteFloat = 0.0
+    request_id: str = Field(pattern=r"^[0-9]{13}-[0-9a-f]{32}$")
+    deployment_id: str = Field(min_length=1, max_length=64)
 
 
 @asynccontextmanager
@@ -672,7 +674,7 @@ async def move(request: Request, ident: InstanceId, command: Move):
         raise HTTPException(502, "Gateway move unavailable") from exc
     if response.status_code == 204:
         return Response(status_code=204)
-    status = response.status_code if response.status_code in {403, 404, 409, 413, 422, 503} else 502
+    status = response.status_code if response.status_code in {403, 404, 409, 413, 422, 429, 503} else 502
     return JSONResponse({"detail": upstream_detail(response, "Gateway rejected the move")},
                         status_code=status)
 

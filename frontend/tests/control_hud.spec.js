@@ -37,6 +37,7 @@ const depthSvg = makeCameraSvg("DEPTH MAP", "#a78bfa", -8);
 
 function buildCatalog() {
   return {
+    deployment_id: "fixture-deployment",
     discovery_ok: true,
     controllers: [
       {
@@ -552,7 +553,7 @@ test("Unified Perception & Control cockpit switches seamlessly between Observe a
       controllers: [{
         id: "base", title: "Chassis Twist", control_mode: "twist", status: "ready",
         command_path: "/api/v1/controllers/base/command",
-        limits: { linear_x_max_mps: 0.8, angular_z_max_rad_s: 1.6 },
+        limits: { linear_x_max_mps: 0.8, linear_y_max_mps: 0, angular_z_max_rad_s: 1.6 },
       }],
     },
   }));

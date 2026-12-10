@@ -146,7 +146,8 @@ config = GatewayConfig(
     host="127.0.0.1", port=int(os.environ.get("ROBONIX_GATEWAY_E2E_PORT", "18870")),
     source_idle_ttl_s=5, discovery_interval_s=.1, max_streams=2,
     read_only_contracts={STREAM},
-    controllers={"fixture": {"linear_x_max_mps": .25, "linear_y_max_mps": .25, "angular_z_max_rad_s": .5}})
+    controllers={"fixture": {"linear_x_max_mps": .25, "linear_y_max_mps": .25, "angular_z_max_rad_s": .5}},
+    move_limits={"fixture": {"forward_m": .1, "rotate_deg": 15}})
 caps = Capabilities(Atlas(), "fixture", config)
 
 class FixtureTransforms:

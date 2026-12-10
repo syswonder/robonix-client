@@ -4,7 +4,7 @@ test("quadruped continuous and bounded movement remain selectable", async ({ pag
   const continuous = { id: "quad_twist", provider_id: "quad", contract_id: "robonix/primitive/quadruped/twist_in",
     title: "Quad continuous", status: "ready", control_mode: "twist",
     command_path: "/api/v1/controllers/quad_twist/command",
-    limits: { linear_x_max_mps: 0.25, angular_z_max_rad_s: 0.5 } };
+    limits: { linear_x_max_mps: 0.25, linear_y_max_mps: 0, angular_z_max_rad_s: 0.5 } };
   const step = { id: "quad_move", provider_id: "quad", contract_id: "robonix/primitive/quadruped/move",
     title: "Quad step", status: "ready", control_mode: "move",
     command_path: "/api/v1/controllers/quad_move/move", steps: { forward_m: 0.1, rotate_deg: 15 } };
@@ -15,7 +15,7 @@ test("quadruped continuous and bounded movement remain selectable", async ({ pag
     await route.fulfill({ response, json: { ...await response.json(), gatewayUrl: "http://127.0.0.1:7870" } });
   });
   await page.route("**/api/gateway/v1/catalog", route => route.fulfill({
-    json: { discovery_ok: true, sources: [], controllers: [continuous, step] },
+    json: { deployment_id: "fixture-deployment", discovery_ok: true, sources: [], controllers: [continuous, step] },
   }));
   await page.route("**/api/gateway/v1/controllers/quad_twist/command", route => {
     velocities.push(route.request().postDataJSON()); return route.fulfill({ status: 204 });
@@ -41,5 +41,8 @@ test("quadruped continuous and bounded movement remain selectable", async ({ pag
   }
   await page.locator("#gatewayDrive").click();
   await page.keyboard.press("w");
-  await expect.poll(() => moves).toEqual([{ forward_m: 0.1, rotate_deg: 0 }]);
+  await expect.poll(() => moves).toEqual([{
+    forward_m: 0.1, rotate_deg: 0, deployment_id: "fixture-deployment",
+    request_id: expect.stringMatching(/^\d{13}-[0-9a-f]{32}$/),
+  }]);
 });

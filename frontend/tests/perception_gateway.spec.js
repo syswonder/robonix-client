@@ -7,7 +7,7 @@ const source = (id, kind, status = "ready") => ({
 });
 const controller = {
   id: "base", status: "ready", command_path: "/api/v1/controllers/base/command",
-  limits: { linear_x_max_mps: 0.25, angular_z_max_rad_s: 0.5 },
+  limits: { linear_x_max_mps: 0.25, linear_y_max_mps: 0, angular_z_max_rad_s: 0.5 },
 };
 
 // Every case talks to a mocked gateway instead of a robot.
@@ -18,7 +18,7 @@ const mockGateway = async (page, catalog, handle) => {
     await route.fulfill({ response, json: { ...await response.json(), gatewayUrl: "http://127.0.0.1:7870" } });
   });
   await page.route("**/api/gateway/v1/catalog", (route) => route.fulfill({
-    json: typeof catalog === "function" ? catalog() : catalog,
+    json: { deployment_id: "fixture-deployment", ...(typeof catalog === "function" ? catalog() : catalog) },
   }));
   await handle?.(page);
 };
@@ -432,15 +432,66 @@ test("Gateway move controller sends one bounded action for each key press", asyn
   await expect.poll(() => commands.length).toBe(1);
   await page.keyboard.down("w");
   await page.waitForTimeout(350);
-  expect(commands).toEqual([{ forward_m: 0.1, rotate_deg: 0 }]);
+  expect(commands).toEqual([{
+    forward_m: 0.1, rotate_deg: 0, deployment_id: "fixture-deployment",
+    request_id: expect.stringMatching(/^\d{13}-[0-9a-f]{32}$/),
+  }]);
   await page.keyboard.up("w");
   await page.keyboard.down("w");
   await expect.poll(() => commands.length).toBe(2);
-  expect(commands[1]).toEqual({ forward_m: 0.1, rotate_deg: 0 });
+  expect(commands[1]).toEqual({ ...commands[0], request_id: expect.stringMatching(/^\d{13}-[0-9a-f]{32}$/) });
+  expect(commands[1].request_id).not.toBe(commands[0].request_id);
   await page.keyboard.up("w");
   // Bounded steps need no dead-man stop.
   await expect(page.locator("#gatewayStop")).toBeDisabled();
   await page.locator("#gatewayDrive").click();
+});
+
+test("Control shows disabled controllers and explains missing limits", async ({ page }, testInfo) => {
+  const locked = { ...controller, id: "locked", title: "Locked chassis",
+    command_path: "/api/v1/controllers/locked/command", status: "unavailable",
+    reason: "Controller limits are not configured", limits: undefined };
+  await mockGateway(page, { discovery_ok: true, sources: [], controllers: [controller, locked] });
+  await page.goto("/#control");
+  await expect(page.locator("#gatewayDrive")).toBeEnabled();
+  if (testInfo.project.name === "mobile") {
+    await page.locator("#controlOptionsBtn").click();
+    await expect(page.getByRole("button", { name: /Locked chassis.*Controller limits are not configured/ })).toBeDisabled();
+  } else {
+    await page.locator("#gatewayControllerTrigger").click();
+    await expect(page.getByRole("option", { name: /Locked chassis.*Controller limits are not configured/ })).toBeDisabled();
+  }
+});
+
+test("Gateway keeps an unconfirmed bounded move after a restart and page reload", async ({ page }) => {
+  const move = { id: "step", provider_id: "base", status: "ready", control_mode: "move",
+    command_path: "/api/v1/controllers/step/move", steps: { forward_m: 0.1, rotate_deg: 15 } };
+  let deployment = "before-restart";
+  let moveCalls = 0;
+  await mockGateway(page, () => ({ deployment_id: deployment, discovery_ok: true, sources: [], controllers: [move] }),
+    async (page) => page.route("**/api/gateway/v1/controllers/step/move", (route) => {
+      moveCalls++;
+      return route.abort("connectionreset");
+    }));
+  await page.goto("/#control");
+  const drive = page.locator("#gatewayDrive");
+  const status = page.locator("#gatewayDriveStatus");
+  await drive.click();
+  await page.keyboard.press("w");
+  await expect(status).toContainText("Move result is unconfirmed");
+  deployment = "after-restart";
+  await expect(status).toContainText("Gateway restarted");
+  await page.reload();
+  await expect(status).toContainText("Gateway restarted");
+  const verification = page.waitForEvent("dialog").then(async (dialog) => {
+    const message = dialog.message();
+    await dialog.dismiss();
+    return message;
+  });
+  await drive.click();
+  expect(await verification).toContain("Have you verified the previous move on the robot?");
+  await expect(drive).toHaveAttribute("aria-pressed", "false");
+  expect(moveCalls).toBe(1);
 });
 
 test("Gateway shows a state panel instead of a blank stage before a sample arrives", async ({ page }) => {
@@ -662,16 +713,20 @@ test("Speed presets scale twist limits and move mode disarms on Escape", async (
   await expect(angular).toHaveValue("0.15");
   await linear.fill("0.4");
   await angular.fill("0.7");
+  expect(await linear.evaluate(input => input.validity.rangeOverflow)).toBe(true);
+  expect(await angular.evaluate(input => input.validity.rangeOverflow)).toBe(true);
+  await linear.fill("0.2");
+  await angular.fill("0.4");
   await custom.getByRole("button", { name: "Apply" }).click();
   await expect(speeds.getByRole("button", { name: "Custom speed", includeHidden: true }))
     .toHaveAttribute("aria-pressed", "true");
 
   await page.locator("#gatewayDrive").click();
   await page.keyboard.down("w");
-  await expect.poll(() => twistCmds.some(cmd => cmd.linear_x === 0.4)).toBe(true);
+  await expect.poll(() => twistCmds.some(cmd => cmd.linear_x === 0.2)).toBe(true);
   await page.keyboard.up("w");
   await page.keyboard.down("ArrowLeft");
-  await expect.poll(() => twistCmds.at(-1)?.angular_z).toBe(0.7);
+  await expect.poll(() => twistCmds.at(-1)?.angular_z).toBe(0.4);
   await page.keyboard.up("ArrowLeft");
   await page.keyboard.press("Escape");
   await page.locator("#controlOptionsBtn").click();

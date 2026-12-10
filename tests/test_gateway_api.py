@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 import pathlib
 import struct
@@ -17,6 +18,9 @@ from websockets.http11 import Response as WebSocketResponse
 
 import robonix_client.app as client_app
 from robonix_client import gateway_api
+
+
+MOVE_ID_FIELDS = {"request_id": "1796794074000-" + "a" * 32, "deployment_id": "fixture-deployment"}
 
 
 class GatewayApiTest(unittest.TestCase):
@@ -222,11 +226,12 @@ class GatewayApiTest(unittest.TestCase):
             self.assertEqual(requests[-1].url.params["session"], "/front/session/1")
             self.assertEqual(client.delete(session_path, headers={"origin": "http://testserver"}).status_code, 204)
             move_path = "/api/gateway/v1/controllers/base/move"
-            self.assertEqual(client.post(move_path, json={"forward_m": 0.1}, headers={
+            self.assertEqual(client.post(move_path, json={"forward_m": 0.1, **MOVE_ID_FIELDS}, headers={
                 "origin": "http://testserver",
             }).status_code, 204)
             self.assertEqual(requests[-1].url.path, "/api/v1/controllers/base/move")
-            self.assertEqual(requests[-1].content, b'{"forward_m":0.1,"rotate_deg":0.0}')
+            self.assertEqual(json.loads(requests[-1].content),
+                             {"forward_m": 0.1, "rotate_deg": 0.0, **MOVE_ID_FIELDS})
             catalog = client.get("/api/gateway/v1/catalog").json()
             self.assertEqual(catalog["sources"][0]["binary_url"], "/api/gateway/v1/sources/camera/binary")
             self.assertNotIn("actions", catalog)
@@ -389,7 +394,7 @@ class GatewayApiTest(unittest.TestCase):
             self.assertEqual(requests[-1].headers["x-robonix-control-id"], "browser-operation")
             self.assertEqual(requests[-1].extensions["timeout"]["read"], 1.5)
             move = client.post("/api/gateway/v1/controllers/chassis/move",
-                               json={"forward_m": 0.1, "rotate_deg": 0}, headers=same_origin)
+                               json={"forward_m": 0.1, "rotate_deg": 0, **MOVE_ID_FIELDS}, headers=same_origin)
             self.assertEqual(move.status_code, 503)
             self.assertEqual(requests[-1].headers["x-robonix-control-id"], "browser-operation")
             self.assertEqual(move.json()["detail"], "Move blocked")
@@ -455,7 +460,7 @@ class GatewayApiTest(unittest.TestCase):
         with TestClient(client_app.app) as client:
             client_app.app.state.gateway_http._transport = httpx.MockTransport(upstream)
             response = client.post("/api/gateway/v1/controllers/base/move",
-                                   json={"forward_m": .1},
+                                   json={"forward_m": .1, **MOVE_ID_FIELDS},
                                    headers={"origin": "http://testserver",
                                             "X-Robonix-Control-ID": "test"})
             self.assertEqual(response.status_code, 409)
@@ -510,7 +515,7 @@ class GatewayApiTest(unittest.TestCase):
             self.assertEqual(client.post(path, headers=headers, json=body).status_code, 409)
             self.assertEqual(
                 client.post(path.replace("/command", "/move"), headers=headers,
-                            json={"forward_m": .1}).status_code, 409)
+                            json={"forward_m": .1, **MOVE_ID_FIELDS}).status_code, 409)
             self.assertEqual(len(calls), count)
             self.assertEqual(
                 client.post(path, headers=headers, json={**body, "linear_x": 0}).status_code, 204)
