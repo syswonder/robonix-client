@@ -137,11 +137,19 @@ test("Studio connects a desktop Link through the Gateway WebSocket bridge", asyn
         this.state = { target: target.className, url, options };
         window.__rfbEvents.push(this.state);
         this.events = {};
+        window.__rfb = this;
       }
       set scaleViewport(value) { this.state.scaleViewport = value; }
       set resizeSession(value) { this.state.resizeSession = value; }
       addEventListener(name, callback) { this.events[name] = callback; }
-      disconnect() { this.state.disconnected = true; }
+      sendCredentials(credentials) {
+        this.state.authenticated = credentials.password === "fixture-password";
+        this.events[this.state.authenticated ? "connect" : "securityfailure"]();
+      }
+      disconnect() {
+        this.state.disconnected = true;
+        this.events.disconnect();
+      }
     };
   });
   await page.route("**/api/defaults", async (route) => {
@@ -160,6 +168,23 @@ test("Studio connects a desktop Link through the Gateway WebSocket bridge", asyn
     "ws://127.0.0.1:7870/api/v1/desktop/desktop/office/ws",
   );
   expect(rfb.scaleViewport).toBe(true);
+  const view = page.locator("#studioVncView");
+  const password = view.getByLabel("VNC password");
+  await expect(password).toBeHidden();
+  await page.evaluate(() => window.__rfb.events.credentialsrequired());
+  await expect(password).toBeFocused();
+  await password.fill("wrong");
+  await view.getByRole("button", { name: "Connect", exact: true }).click();
+  await expect(view.getByRole("status")).toHaveText("VNC authentication failed");
+  await page.evaluate(() => window.__rfb.events.credentialsrequired());
+  await expect(password).toHaveValue("");
+  await password.fill("fixture-password");
+  await password.press("Enter");
+  await expect.poll(() => page.evaluate(() => window.__rfbEvents.at(-1).authenticated)).toBe(true);
+  await expect(password).toBeHidden();
+  await expect(view.getByRole("status")).toBeEmpty();
+  await page.evaluate(() => window.__rfb.disconnect());
+  await expect(view.getByRole("status")).toHaveText("Desktop connection closed");
 });
 
 test("Studio receives and decodes live H264 frames through Gateway WHEP", async ({ page }) => {
@@ -317,9 +342,13 @@ test("Studio creates a proxy Link from a typed upstream host and port", async ({
   });
   let links = [];
   let createBody;
+  let reject = true;
   await page.route("**/api/gateway/v1/links", async (route) => {
     if (route.request().method() === "POST") {
       createBody = route.request().postDataJSON();
+      if (reject) return route.fulfill({ status: 422, json: {
+        detail: [{ msg: "Expected an HTTP(S) URL without credentials" }],
+      } });
       links = [{ id: "studio-manual/00000000-0000-4000-8000-000000000001",
         title: "Scene", source: "manual", version: "1", enabled: true, status: "available",
         actions: ["edit", "delete"], target_url: "http://127.0.0.1:50107/",
@@ -336,6 +365,9 @@ test("Studio creates a proxy Link from a typed upstream host and port", async ({
   await page.getByLabel("Title", { exact: true }).fill("Scene");
   await page.locator("#studioLinkMode").selectOption("proxy");
   await page.locator("#studioLinkTarget").fill("127.0.0.1:50107");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.locator("#studioLinksFeedback")).toHaveText("Expected an HTTP(S) URL without credentials");
+  reject = false;
   await page.getByRole("button", { name: "Save" }).click();
   await expect.poll(() => createBody).toEqual({ title: "Scene", target_url: "127.0.0.1:50107" });
   await expect(page.getByRole("tab", { name: /Scene/ })).toBeVisible();

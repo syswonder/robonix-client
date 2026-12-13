@@ -377,8 +377,12 @@ async function studioWriteLink(method, link, body) {
   try {
     const response = await fetch("/api/gateway/v1/links" + path, { method, headers, body: json });
     if (!response.ok) {
-      const detail = (await response.json()).detail;
-      throw new Error(typeof detail === "string" ? detail : t("Could not save the link."));
+      const error = await response.json().catch(() => null);
+      const detail = error?.detail;
+      const message = Array.isArray(detail)
+        ? detail.map(item => item?.msg).filter(msg => typeof msg === "string" && msg.trim()).join(" · ")
+        : typeof detail === "string" ? detail : "";
+      throw new Error(message || t("Could not save the link."));
     }
     if (method === "POST" || studioLinkEdit?.id === link?.id) studioEditLink();
     await scanStudioServices(true);
@@ -583,14 +587,50 @@ function switchStudioService(key) {
       const client = studioDesktopClient;
       client.scaleViewport = true;
       client.resizeSession = true;
-      client.addEventListener("connect", () => { status.textContent = ""; });
+      let authenticationFailed = false;
+      const form = document.createElement("form");
+      form.className = "studio-vnc-auth";
+      form.autocomplete = "off";
+      form.hidden = true;
+      const password = document.createElement("input");
+      password.type = "password";
+      password.required = true;
+      password.setAttribute("aria-label", t("VNC password"));
+      const connect = document.createElement("button");
+      connect.type = "submit";
+      connect.className = "studio-action-btn";
+      connect.textContent = t("Connect");
+      form.append(password, connect);
+      host.append(form);
+      form.addEventListener("submit", event => {
+        event.preventDefault();
+        if (studioDesktopClient !== client) return;
+        const credentials = { password: password.value };
+        password.value = "";
+        form.hidden = true;
+        status.textContent = t("Connecting to desktop");
+        client.sendCredentials(credentials);
+      });
+      client.addEventListener("connect", () => {
+        authenticationFailed = false;
+        form.hidden = true;
+        status.textContent = "";
+      });
+      client.addEventListener("securityfailure", () => {
+        authenticationFailed = true;
+        status.textContent = t("VNC authentication failed");
+      });
       client.addEventListener("disconnect", () => {
-        status.textContent = t("Desktop connection closed");
+        form.remove();
+        if (!authenticationFailed) status.textContent = t("Desktop connection closed");
         // A kept view is never rebuilt, so drop the reference to reconnect.
         if (studioDesktopClient === client) studioDesktopClient = null;
       });
       client.addEventListener("credentialsrequired", () => {
+        if (studioDesktopClient !== client) return;
         status.textContent = t("VNC password required");
+        form.hidden = false;
+        password.focus();
       });
     }).catch((error) => {
       status.textContent = t("Desktop connection unavailable");

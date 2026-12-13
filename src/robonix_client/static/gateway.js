@@ -895,10 +895,30 @@ function gatewayAttachStream(view, source) {
         },
         onBinary(layout, buffer) {
           if (!view.sink.onBinary) return;
-          view.hasData = true;
-          view.lastWsAt = Date.now();
-          view.refreshFailed = false;
-          view.sink.onBinary(layout, buffer);
+          const generation = view.generation;
+          const apply = () => {
+            if (view.generation !== generation) return;
+            view.hasData = true;
+            view.lastWsAt = Date.now();
+            view.refreshFailed = false;
+          };
+          const fail = () => {
+            if (view.generation !== generation) return;
+            view.refreshFailed = true;
+            view.sink.onError?.();
+          };
+          try {
+            const result = view.sink.onBinary(layout, buffer);
+            if (result && typeof result.then === "function") {
+              result.then((applied) => {
+                if (applied !== false) apply();
+              }, fail);
+            } else if (result !== false) {
+              apply();
+            }
+          } catch (_) {
+            fail();
+          }
         },
         onError(err) {
           if (!view.hasData || err?.status !== 503) {
@@ -1005,8 +1025,9 @@ async function gatewayRefreshView(view, source, signal) {
       if (!layout) throw new Error("Binary layout is missing");
       const buffer = await response.arrayBuffer();
       if (stale()) return;
-      await view.sink.onBinary(layout, buffer);
-      if (stale()) return;
+      const applied = await view.sink.onBinary(layout, buffer);
+      // Unaligned Map samples must be retried even when their ETag is unchanged.
+      if (stale() || applied === false) return;
       view.hasData = true;
       view.refreshFailed = false;
       view.lastEtag = etag;

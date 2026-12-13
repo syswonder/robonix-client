@@ -52,8 +52,14 @@ async function setup(page, available = true, withScene = false, frames = {}) {
   await page.route("**/api/gateway/v1/sources/pose/snapshot", route => route.fulfill({ json: {
     frame_id: frames.pose || "map", stamp: { sec: 12, nanosec: 34 }, position: { x: 6, y: 7, z: 0 },
     orientation: { x: 0, y: 0, z: 0, w: 1 } } }));
-  await page.route("**/api/gateway/v1/sources/scan/binary", route => route.fulfill({
-    body: Buffer.from(new Float32Array([1]).buffer), headers: { "X-Gateway-Layout": JSON.stringify(scanLayout) } }));
+  await page.route("**/api/gateway/v1/sources/scan/binary", route => {
+    if (frames.scanEtag && route.request().headers()["if-none-match"] === frames.scanEtag) {
+      return route.fulfill({ status: 304 });
+    }
+    const headers = { "X-Gateway-Layout": JSON.stringify(scanLayout) };
+    if (frames.scanEtag) headers.ETag = frames.scanEtag;
+    return route.fulfill({ body: Buffer.from(new Float32Array([1]).buffer), headers });
+  });
   await page.route("**/api/gateway/v1/sources/scan2/binary", route => route.fulfill({
     body: Buffer.from(new Float32Array([2]).buffer), headers: { "X-Gateway-Layout": JSON.stringify(scanLayout) } }));
   await page.route("**/api/gateway/v1/sources/cloud/binary", route => route.fulfill({
@@ -92,6 +98,57 @@ test("missing transform hides the scan and reports the source", async ({ page })
   await setup(page, false);
   await expect(page.locator(".map3d-alignment")).toContainText("laser → map");
   expect(await page.evaluate(() => gatewayPerception.stage.scene3d.scan.userData.count)).toBe(0);
+});
+
+
+test("Map retries an unchanged scan when its transform becomes available", async ({ page }) => {
+  const frames = { scanEtag: '"same-scan"', transformUnavailable: true };
+  await setup(page, true, false, frames);
+  await expect(page.locator(".map3d-alignment")).toContainText("laser → map");
+  expect(await page.evaluate(() => gatewayPerception.stage.scene3d.scan.userData.count)).toBe(0);
+
+  frames.transformUnavailable = false;
+  await expect.poll(() => page.evaluate(() => gatewayPerception.stage.scene3d.scan.userData.count)).toBe(1);
+  await expect(page.locator(".map3d-alignment")).toBeHidden();
+});
+
+
+test("leaving Map with a pending WebSocket scan transform does not raise a page error", async ({ page }) => {
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  let scanSocket;
+  await page.routeWebSocket("**/sources/ws", socket => socket.onMessage(message => {
+    const { op, id } = JSON.parse(message);
+    if (op === "subscribe" && id === "scan") scanSocket = socket;
+  }));
+  await setup(page, true, false, { multiplex: true });
+  await expect.poll(() => Boolean(scanSocket)).toBe(true);
+
+  const wsStamp = { sec: 72, nanosec: 34 };
+  let pending = false;
+  let resolveTransform;
+  const held = new Promise(resolve => { resolveTransform = resolve; });
+  await page.route("**/api/gateway/v1/transforms?*sec=72*", async route => {
+    pending = true;
+    await held;
+    await route.fulfill({ json: { translation: { x: 0, y: 0, z: 0 },
+      rotation: { x: 0, y: 0, z: 0, w: 1 } } }).catch(() => {});
+  });
+  const header = Buffer.from(JSON.stringify({ id: "scan", seq: 1, kind: "scan2d",
+    mime: "application/octet-stream", layout: { ...scanLayout, stamp: wsStamp } }));
+  const length = Buffer.alloc(4);
+  length.writeUInt32BE(header.length);
+  scanSocket.send(Buffer.concat([length, header, Buffer.from(new Float32Array([1]).buffer)]));
+
+  try {
+    await expect.poll(() => pending).toBe(true);
+    await page.evaluate(() => { location.hash = "#studio"; });
+    await expect(page.locator("#gatewayMain .map3d-host canvas")).toHaveCount(0);
+    await expect(page.locator("#studioViewport")).toBeVisible();
+  } finally {
+    resolveTransform();
+  }
+  expect(errors).toEqual([]);
 });
 
 

@@ -363,6 +363,8 @@ test("Control HUD full-screen stage, all buttons/popovers/dropdowns, sensors & j
   await page.keyboard.press("Escape");
   await expect(page.locator("#gatewayDrive")).toHaveAttribute("aria-pressed", "false");
 
+  await expect(page.locator("#gatewayDrive")).toBeEnabled();
+
   // Direct touch/pointer drag on joystick auto-arms without pressing #gatewayDrive first.
   const jBox = await page.locator("#controlJoystick").boundingBox();
   const jcx = jBox.x + jBox.width / 2;

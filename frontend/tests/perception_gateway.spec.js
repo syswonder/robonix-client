@@ -737,7 +737,7 @@ test("Speed presets scale twist limits and move mode disarms on Escape", async (
   await expect.poll(() => twistCmds.at(-1)?.angular_z).toBe(0.5);
   await page.keyboard.up("ArrowLeft");
   await page.keyboard.press("Escape");
-  await expect.poll(() => twistCmds.at(-1)?.linear_x).toBe(0);
+  await expect.poll(() => twistCmds.at(-1)).toMatchObject({ linear_x: 0, angular_z: 0 });
   twistCmds = [];
   await page.locator("#gatewayControllerSelect").selectOption("step-base");
   await page.locator("#gatewayDrive").click();

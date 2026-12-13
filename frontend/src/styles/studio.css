@@ -250,6 +250,14 @@
   background: #05060a;
 }
 
+.studio-vnc-auth:not([hidden]) {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px;
+}
+
 .studio-vnc-canvas,
 .studio-vnc-canvas canvas {
   width: 100%;

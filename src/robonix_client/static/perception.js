@@ -2560,10 +2560,10 @@ function perceptionMountMap(entry, main, stage) {
         async onBinary(layout, buffer) {
           const points = gatewayDecodeCloud(layout, buffer);
           if (!points) throw new Error("Invalid point cloud");
-          if (!await aligned("pointcloud", layout.frame_id, layout.stamp, transform => {
+          return aligned("pointcloud", layout.frame_id, layout.stamp, transform => {
             scene.setPoints(perceptionTransformPoints(transform, points));
             stats();
-          })) throw new Error("Point cloud alignment unavailable");
+          });
         },
       };
     }
@@ -2578,14 +2578,14 @@ function perceptionMountMap(entry, main, stage) {
             positions[index * 3] = points[index * 2];
             positions[index * 3 + 1] = points[index * 2 + 1];
           }
-          if (!await aligned("scan2d", layout.frame_id, layout.stamp, transform => {
+          return aligned("scan2d", layout.frame_id, layout.stamp, transform => {
             const mapped = perceptionTransformPoints(transform, positions);
             // LaserScan is a 2D map overlay; retain the transformed XY but draw it above the grid.
             for (let i = 2; i < mapped.length; i += 3) mapped[i] = 0.08;
             scene.setScan(mapped);
             scene.setScanPose(0, 0, 0);
             stats();
-          })) throw new Error("Laser alignment unavailable");
+          });
         },
       };
     }
@@ -2594,7 +2594,7 @@ function perceptionMountMap(entry, main, stage) {
         async onBinary(layout, buffer) {
           const grid = gatewayDecodeGrid(layout, buffer);
           if (!grid) throw new Error("Invalid occupancy grid");
-          if (!await aligned("occupancy_grid", layout.frame_id, layout.stamp, transform => {
+          return aligned("occupancy_grid", layout.frame_id, layout.stamp, transform => {
             const alignedGrid = perceptionAlignPlanar(grid, transform);
             scene.setGrid(alignedGrid);
             if (!stage.pose) {
@@ -2602,7 +2602,7 @@ function perceptionMountMap(entry, main, stage) {
               scene.setHome(alignedGrid.x + Math.cos(alignedGrid.yaw) * cx - Math.sin(alignedGrid.yaw) * cy,
                 alignedGrid.y + Math.sin(alignedGrid.yaw) * cx + Math.cos(alignedGrid.yaw) * cy);
             }
-          })) throw new Error("Grid alignment unavailable");
+          });
         },
       };
     }
