@@ -36,14 +36,296 @@ export function renderAttachments() {
  * - gatewayControl.stageHost ("perception" | "control") tracks which renderer owns the center stage.
  */
 
+const expandedErrorDetails = new Set();
+let activeTurnStartedAt = 0;
+let activeTurnSawSteps = false;
+let activeTurnCompletedNoted = false;
+const abortedPlanIds = new Set();
+const recordedStepKeys = new Set();
+
+export function beginTurnProgress({ reset = true } = {}) {
+  if (!reset) return;
+  activeTurnStartedAt = Date.now();
+  activeTurnSawSteps = false;
+  activeTurnCompletedNoted = false;
+  recordedStepKeys.clear();
+}
+
+export function clearTurnState() {
+  expandedErrorDetails.clear();
+  abortedPlanIds.clear();
+  activeTurnStartedAt = 0;
+  activeTurnSawSteps = false;
+  activeTurnCompletedNoted = false;
+  recordedStepKeys.clear();
+  if (streamingFrame) {
+    window.cancelAnimationFrame(streamingFrame);
+    streamingFrame = 0;
+  }
+}
+
+function lastUserMessageIndex() {
+  for (let i = state.messages.length - 1; i >= 0; i -= 1) {
+    if (state.messages[i].role === "user") return i;
+  }
+  return -1;
+}
+
+function markAbortedPlans() {
+  const addId = (id) => {
+    const clean = String(id || "").trim();
+    if (!clean) return;
+    abortedPlanIds.add(clean);
+    if (abortedPlanIds.size > 120) {
+      abortedPlanIds.delete(abortedPlanIds.values().next().value);
+    }
+  };
+  addId(state.plan?.planId);
+  (state.planRecords || []).forEach((record) => addId(record?.plan?.planId));
+  (state.taskState?.tasks || []).forEach((task) => {
+    (task?.planIds || []).forEach(addId);
+  });
+}
+
+function findPlanNode(planId, nodeIndex) {
+  const id = String(planId || "").trim();
+  const idx = Number(nodeIndex);
+  if (!Number.isFinite(idx)) return null;
+  const record = (state.planRecords || []).find((item) => String(item.plan?.planId || "") === id);
+  const plan = record?.plan || (String(state.plan?.planId || "") === id ? state.plan : null);
+  if (!plan || !Array.isArray(plan.nodes)) return null;
+  return plan.nodes.find((node) => Number(node?.index) === idx) || null;
+}
+
+function parseStopRequestedStatus(raw) {
+  const clean = String(raw || "").trim();
+  const stoppedMatch = clean.match(
+    /^stop requested for this session; (\d+) RTDL plan\(s\) left running by earlier turns are being cancelled$/i,
+  );
+  if (!stoppedMatch) return null;
+  const key = "stop requested for this session; {count} RTDL plan(s) left running by earlier turns are being cancelled";
+  const params = { count: Number(stoppedMatch[1]) };
+  return { i18nKey: key, i18nParams: params, text: t(key, params) };
+}
+
+function translatePilotStatus(raw) {
+  const clean = String(raw || "").trim();
+  if (!clean) return "";
+  const stopInfo = parseStopRequestedStatus(clean);
+  return stopInfo ? stopInfo.text : t(clean);
+}
+
+const COMPOSITE_ROLLUP_RE = /^RTDL\s+\w+\s+op_id=\S+\s+failed because one or more child nodes failed(?::\s*.*)?$/i;
+const COMPOSITE_DETAIL_RE = /^RTDL\s+\w+\s+op_id=\S+\s+(.+?)(?::\s*(.*))?$/i;
+
+function isCompositeChildRollup(reason) {
+  return COMPOSITE_ROLLUP_RE.test(String(reason || "").trim());
+}
+
+function isLeafExecutionNode(nodeState, planNode = null) {
+  const kind = String(nodeState?.nodeKind || planNode?.kind || "").toLowerCase();
+  const kindId = Number(nodeState?.nodeKindId ?? planNode?.kindId);
+  if (kind === "do" || kindId === 2) return true;
+  if (["sequence", "parallel", "if", "repeat", "while", "operator"].includes(kind)) return false;
+  if ([0, 1, 3, 4, 5].includes(kindId)) return false;
+  return Boolean(nodeState?.leafResult || planNode?.call);
+}
+
+function extractLeafOutputError(leafResult) {
+  const raw = String(leafResult?.output || "").trim();
+  if (!raw || raw[0] !== "{") return "";
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object") {
+      const candidate = parsed.error ?? parsed.detail ?? parsed.message;
+      if (typeof candidate === "string") {
+        const msg = candidate.trim();
+        if (msg) return msg;
+      } else if (candidate && typeof candidate === "object") {
+        const nested = candidate.message ?? candidate.detail ?? candidate.error;
+        if (typeof nested === "string" && nested.trim()) return nested.trim();
+      }
+    }
+  } catch {
+    // Non-JSON leaf output.
+  }
+  return "";
+}
+
+function localizeBackendReasonParts(reason, label = "") {
+  const clean = String(reason || "").trim();
+  if (!clean) return { reason: "", reasonKey: "" };
+  if (/^plan was cancelled$/i.test(clean) || /^plan cancelled$/i.test(clean)) {
+    return { reason: t("plan was cancelled"), reasonKey: "plan was cancelled" };
+  }
+  if (isCompositeChildRollup(clean)) {
+    return { reason: t("one or more child steps failed"), reasonKey: "one or more child steps failed" };
+  }
+  const opMatch = clean.match(COMPOSITE_DETAIL_RE);
+  if (opMatch) {
+    const core = String(opMatch[1] || "").trim();
+    const tail = String(opMatch[2] || "").trim();
+    if (!tail || (label && tail === label)) return { reason: core, reasonKey: "" };
+    return { reason: `${core}: ${tail}`, reasonKey: "" };
+  }
+  return { reason: clean, reasonKey: "" };
+}
+
+const TRANSIENT_PILOT_STATUSES = new Set([
+  "Planning the next step",
+  "Plan control accepted",
+  "Waiting for in-flight work",
+  "VLM response delayed; retrying once",
+]);
+
+function isTransientPilotStatus(raw) {
+  const clean = String(raw || "").trim();
+  if (!clean) return false;
+  return TRANSIENT_PILOT_STATUSES.has(clean) || /^stop requested for this session;/i.test(clean);
+}
+
+/// Drop transient handshake/heartbeat notices ("Submitted...", "Connected...",
+/// "Planning the next step") after the current turn reaches real steps,
+/// a reply, or an error so completed turns do not keep leftover bars.
+function pruneTransientStatuses(fromLastUser = true) {
+  const boundary = fromLastUser ? lastUserMessageIndex() : -1;
+  let removed = false;
+  for (let i = state.messages.length - 1; i > boundary; i -= 1) {
+    if (state.messages[i].role === "status" && state.messages[i].transient) {
+      state.messages.splice(i, 1);
+      removed = true;
+    }
+  }
+  if (removed) scheduleRender("messages");
+}
+
+function upsertTransientStatus(text, i18nKey = "", i18nParams = null, extra = {}) {
+  const clean = String(text || "").trim();
+  if (!clean) return null;
+  if ((state.busy || state.taskRunning) && !state.stopInFlight) {
+    state.turnReplied = false;
+  }
+  const lastUserIdx = lastUserMessageIndex();
+  const payloadFields = {
+    ...extra,
+    role: "status",
+    text: clean,
+    meta: "",
+    attachments: [],
+    statusKind: extra.statusKind || "activity",
+    transient: true,
+  };
+  delete payloadFields.i18nKey;
+  delete payloadFields.i18nParams;
+  if (i18nKey) {
+    payloadFields.i18nKey = i18nKey;
+    payloadFields.i18nParams = i18nParams;
+  }
+
+  let existingIdx = -1;
+  for (let i = state.messages.length - 1; i > lastUserIdx; i -= 1) {
+    if (state.messages[i].role === "status" && state.messages[i].transient) {
+      if (existingIdx === -1) {
+        existingIdx = i;
+      } else {
+        state.messages.splice(i, 1);
+        if (existingIdx > i) existingIdx -= 1;
+      }
+    }
+  }
+  if (existingIdx !== -1 && existingIdx === state.messages.length - 1) {
+    const existing = state.messages[existingIdx];
+    Object.assign(existing, payloadFields, { at: Date.now() });
+    scheduleRender("messages");
+    return existing.id;
+  }
+  if (existingIdx !== -1) {
+    state.messages.splice(existingIdx, 1);
+  }
+  const id = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  const insertAt = findTurnInsertIndex();
+  state.messages.splice(insertAt, 0, { at: Date.now(), ...payloadFields, id });
+  scheduleRender("messages");
+  return id;
+}
+
+function findTurnInsertIndex() {
+  const lastUserIdx = lastUserMessageIndex();
+  let insertAt = state.messages.length;
+  for (let i = state.messages.length - 1; i > lastUserIdx; i -= 1) {
+    const msg = state.messages[i];
+    if (msg.role !== "agent" && msg.role !== "error") break;
+    insertAt = i;
+  }
+  return insertAt;
+}
+
+/// Insert a permanent execution step for the current turn, keeping it before any
+/// streaming or finalized reply in the turn so activity groups never dangle
+/// underneath Robonix's answer or split an in-progress agent bubble.
+function insertTurnActivity(text, i18nKey = "", i18nParams = null, extra = {}) {
+  const clean = String(text || "").trim();
+  if (!clean) return null;
+  const lastUserIdx = lastUserMessageIndex();
+  const insertAt = findTurnInsertIndex();
+  const previous = insertAt > lastUserIdx + 1 ? state.messages[insertAt - 1] : null;
+  if (previous?.role === "status" && !previous.transient && previous.text === clean) {
+    return previous.id;
+  }
+  const id = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  state.messages.splice(insertAt, 0, {
+    at: Date.now(),
+    ...extra,
+    id,
+    role: "status",
+    text: clean,
+    meta: "",
+    attachments: [],
+    statusKind: extra.statusKind || "activity",
+    ...(i18nKey ? { i18nKey, i18nParams } : {}),
+  });
+  scheduleRender("messages");
+  schedulePersist();
+  return id;
+}
+
+function formatDuration(ms) {
+  const safe = Math.max(0, Number(ms) || 0);
+  const seconds = safe / 1000;
+  if (seconds < 60) return `${seconds.toFixed(1)}s`;
+  const mins = Math.floor(seconds / 60);
+  const rem = Math.round(seconds % 60);
+  return `${mins}m ${rem}s`;
+}
+
+function formatClockTime(ts) {
+  if (!ts) return "";
+  try {
+    return new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  } catch {
+    return "";
+  }
+}
+
 export async function sendTask() {
   const text = $("taskInput").value.trim();
   const attachments = state.attachments.slice();
   if (!text && attachments.length === 0) return;
 
+  $("taskInput").value = "";
+  autoGrowInput();
+  state.attachments = [];
+  renderAttachments();
+  await dispatchTask(text, attachments);
+}
+
+export async function dispatchTask(text, attachments = []) {
+  if (!text && attachments.length === 0) return;
+
   // A still-closing WebSocket or TTS tail is not an active Pilot turn. Only
   // mark input as steer while Pilot has task state that can actually accept it.
   const wasBusy = hasActiveTurn();
+  if (!wasBusy) beginTurnProgress();
   state.activeVoiceMode = "voice";
   // A fresh instruction opens a new turn: activity starts unfolded again even
   // when this message steers a task that is already running.
@@ -51,20 +333,21 @@ export async function sendTask() {
   state.lastTaskStatusKey = "";
   const display = text || attachments.map((item) => item.name).join(", ");
   addMessage("user", display, wasBusy ? t("added to running task") : (attachments.length ? t("{count} image", { count: attachments.length }) : ""), attachments);
-  addStatusLine(
+  upsertTransientStatus(
     wasBusy ? t("Sent to the running task; waiting for Pilot to react.") : t("Submitted task; waiting for Pilot stream."),
-    "activity",
     wasBusy ? "Sent to the running task; waiting for Pilot to react." : "Submitted task; waiting for Pilot stream.",
   );
   addTimeline("task", wasBusy ? t("added: {text}", { text: display }) : t("task: {text}", { text: display }));
   persistCurrentConversation(display);
-  $("taskInput").value = "";
-  autoGrowInput();
-  state.attachments = [];
-  renderAttachments();
 
   const socket = new WebSocket(wsUrl("/ws/task"));
   beginStream(socket);
+  socket.robonixTask = true;
+  if (wasBusy) {
+    for (const prior of state.interactionSockets) {
+      if (prior !== socket && prior.robonixTask) prior.robonixSuperseded = true;
+    }
+  }
   socket.onopen = () => {
     socket.send(JSON.stringify({
       text,
@@ -77,6 +360,21 @@ export async function sendTask() {
     }));
   };
   wireStream(socket, () => {
+    if (socket.robonixAborted) return;
+    // A clean transport EOF can still truncate the reply. A newer steer takes
+    // over delivery, so the previous subscriber can finish without final_text.
+    const incomplete = !socket.robonixDone || socket.robonixPartial || socket.robonixRunning;
+    if (incomplete && !socket.robonixErrorSeen && !socket.robonixTerminal
+        && !socket.robonixSuperseded && !state.stopInFlight) {
+      socket.robonixErrorSeen = true;
+      socket.robonixDisconnected = true;
+      socket.robonixErrorText = t("Task stream disconnected. Execution outcome unknown.");
+      addErrorMessage({
+        summary: "Task stream disconnected. Execution outcome unknown.",
+        category: "service_unavailable",
+      });
+      addTimeline("error", socket.robonixErrorText);
+    }
     endStream(socket);
     settleTurnAfterStream(socket);
   });
@@ -84,16 +382,34 @@ export async function sendTask() {
 
 /// A SubmitTask stream ends when its turn is over. The terminal status event
 /// normally clears these pointers, but a dropped frame (proxy restart, older
-/// Pilot) left `activeTurnId`/`taskRunning` set forever, so every later
-/// instruction was labelled as a steer into a turn that had already ended.
+/// Pilot) or a server error without a trailing `done` frame left
+/// `activeTurnId`/`taskRunning` set forever, locking the UI in steer mode.
 export function settleTurnAfterStream(socket) {
   if (state.activeStreams > 0) return;
-  if (!socket.robonixDone && snapshotHasActiveTasks(state.taskState)) return;
-  if (!state.activeTurnId && !state.taskRunning) return;
+  const failed = Boolean(socket?.robonixErrorSeen);
+  if (!socket?.robonixDone && !failed && snapshotHasActiveTasks(state.taskState)) return;
+  if (failed && state.taskState && snapshotHasActiveTasks(state.taskState)) {
+    const status = socket.robonixDisconnected ? "unknown" : "failed";
+    const reason = String(socket?.robonixErrorText || t("Task failed"));
+    state.taskState = {
+      ...state.taskState,
+      status,
+      tasks: (state.taskState.tasks || []).map((task) => (taskIsActive(task)
+        ? { ...task, status, statusReason: task.statusReason || reason }
+        : task)),
+    };
+    renderPlan();
+    schedulePersist();
+  }
+  if (!state.activeTurnId && !state.taskRunning && !state.busy) return;
   state.activeTurnId = "";
   state.activePilotSessionId = "";
   state.taskRunning = false;
   state.turnReplied = true;
+  activeTurnStartedAt = 0;
+  activeTurnSawSteps = false;
+  activeTurnCompletedNoted = false;
+  recordedStepKeys.clear();
   setBusy(false);
   scheduleRender("messages");
 }
@@ -101,6 +417,8 @@ export function settleTurnAfterStream(socket) {
 export function stopCurrentTask() {
   if (!state.busy || state.stopInFlight) return;
   state.stopInFlight = true;
+  markAbortedPlans();
+  pruneTransientStatuses();
   const button = $("stopButton");
   button.disabled = true;
   setButtonLabel(button, t("Aborting"));
@@ -114,15 +432,16 @@ export function stopCurrentTask() {
   stopActiveVoiceSession();
 
   const socket = new WebSocket(wsUrl("/ws/abort"));
+  beginStream(socket);
   socket.onopen = () => socket.send(JSON.stringify({
     settings: interactionSettings(true),
   }));
-  wireStream(socket, () => (socket.robonixDone ? completeStopState() : resetStopState()));
-  socket.addEventListener("message", (event) => {
-    const payload = JSON.parse(event.data);
-    if (payload.type === "error") resetStopState();
-  });
-  socket.addEventListener("error", resetStopState);
+  wireStream(socket, () => {
+    const aborted = Boolean(socket.robonixDone);
+    endStream(socket);
+    if (aborted) completeStopState();
+    else resetStopState();
+  }, null, { source: "abort" });
 }
 
 export function resetStopState() {
@@ -135,6 +454,12 @@ export function completeStopState() {
   state.taskRunning = false;
   state.activeTurnId = "";
   state.activePilotSessionId = "";
+  activeTurnStartedAt = 0;
+  activeTurnSawSteps = false;
+  activeTurnCompletedNoted = false;
+  recordedStepKeys.clear();
+  markAbortedPlans();
+  pruneTransientStatuses();
   state.taskState = state.taskState ? {
     ...state.taskState,
     status: "canceled",
@@ -145,17 +470,21 @@ export function completeStopState() {
   state.interactionSockets.clear();
   state.activeStreams = 0;
   sockets.forEach((socket) => {
+    // The close event can arrive after the user has already started another turn.
+    socket.robonixAborted = true;
     if (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING) socket.close();
   });
   setBusy(false);
+  resetStopState();
   refreshActivePlans();
   renderPlan();
   persistCurrentConversation();
 }
 
 
-export function wireStream(socket, done, voiceSocket = null) {
+export function wireStream(socket, done, voiceSocket = null, eventOptions = {}) {
   socket.onmessage = (event) => {
+    if (socket.robonixAborted) return;
     let payload;
     try {
       payload = JSON.parse(event.data);
@@ -163,18 +492,38 @@ export function wireStream(socket, done, voiceSocket = null) {
       console.warn("robonix: malformed websocket payload", err);
       return;
     }
-    if (payload.type === "pilot_event") handlePilotEvent(payload.event);
-    if (payload.type === "voice_event") handleVoiceEvent(payload.event, voiceSocket);
+    if (payload.type === "pilot_event") {
+      const item = payload.event;
+      if (item.kind === "text_chunk") socket.robonixPartial = true;
+      if (item.kind === "task_state") {
+        socket.robonixRunning = snapshotHasActiveTasks(item.taskState);
+        if (!socket.robonixRunning && TASK_TERMINAL.includes(item.taskState?.status)) {
+          socket.robonixTerminal = true;
+        }
+      }
+      if (item.kind === "final_text" || (item.kind === "status" && [1, 2].includes(Number(item.status?.state)))) {
+        socket.robonixTerminal = true;
+      }
+      handlePilotEvent(item, eventOptions);
+    }
+    if (payload.type === "voice_event") {
+      const voice = payload.event;
+      if (voice.pilot?.kind === "text_chunk") socket.robonixPartial = true;
+      if (voice.kind === "error" || voice.pilot?.kind === "final_text"
+          || [1, 2].includes(Number(voice.pilot?.status?.state))) socket.robonixTerminal = true;
+      handleVoiceEvent(voice, voiceSocket);
+    }
     if (payload.type === "accepted") {
       addTimeline("status", t("Connected; waiting for Robonix events."));
       // One connection milestone per page session; every task/voice/abort
       // stream re-sends "accepted" and used to flood the transcript.
-      if (!state.connectionAnnounced) {
+      if (!state.connectionAnnounced && eventOptions?.source !== "abort") {
         state.connectionAnnounced = true;
-        addStatusLine(t("Connected; waiting for Robonix events."), "milestone", "Connected; waiting for Robonix events.");
+        upsertTransientStatus(t("Connected; waiting for Robonix events."), "Connected; waiting for Robonix events.");
       }
     }
     if (payload.type === "bridge_busy") {
+      socket.robonixBridgeBusy = true;
       addStatusLine(t("The audio bridge is in use by another client."), "activity", "The audio bridge is in use by another client.");
       promptBridgeTakeover(payload.providerId, () => addStatusLine(
         t("Audio bridge taken over. Start voice input again."),
@@ -184,7 +533,8 @@ export function wireStream(socket, done, voiceSocket = null) {
     }
     if (payload.type === "status") addTimeline("status", payload.message || t("status"));
     if (payload.type === "finish_requested") {
-      addTimeline(payload.ok ? "voice" : "error", payload.detail || (payload.ok ? t("recording stop requested") : t("could not stop recording")));
+      const reason = payload.summary ? t(payload.summary, payload.summaryParams || undefined) : payload.detail;
+      addTimeline(payload.ok ? "voice" : "error", reason || (payload.ok ? t("recording stop requested") : t("could not stop recording")));
       // A rejected request leaves the turn recording, so hand the control back
       // rather than stranding the user with a dead "Stopping" button.
       if (!payload.ok) {
@@ -192,17 +542,127 @@ export function wireStream(socket, done, voiceSocket = null) {
         syncVoiceControls();
       }
     }
-    if (payload.type === "error") addMessage("error", payload.error);
+    if (payload.type === "error") {
+      socket.robonixErrorSeen = true;
+      if (eventOptions?.source === "abort") resetStopState();
+      if (socket.robonixTask && (socket.robonixPartial || socket.robonixRunning)
+          && ["UNAVAILABLE", "CANCELLED", "DEADLINE_EXCEEDED"].includes(payload.code)) {
+        socket.robonixDisconnected = true;
+        payload = { ...payload, summary: "Task stream disconnected. Execution outcome unknown." };
+      }
+      const errSummary = payload.summary ? t(payload.summary, payload.summaryParams || undefined) : (payload.error || t("Task failed"));
+      socket.robonixErrorText = errSummary;
+      addErrorMessage(payload);
+      addTimeline("error", errSummary);
+    }
     if (payload.type === "done") {
       socket.robonixDone = true;
       socket.close();
     }
   };
-  socket.onerror = () => addMessage("error", t("stream failed"));
+  socket.onerror = () => {
+    if (eventOptions?.source === "abort") resetStopState();
+    // Task sockets also receive close after an error. Report the interruption once there.
+    if (socket.robonixTask || socket.robonixErrorSeen || socket.robonixAborted || socket.robonixTerminal) return;
+    socket.robonixErrorSeen = true;
+    socket.robonixErrorText = t("WebSocket stream connection error");
+    addErrorMessage({
+      summary: "WebSocket stream connection error",
+      category: "service_unavailable",
+    });
+    addTimeline("error", t("WebSocket stream connection error"));
+  };
   socket.onclose = done;
 }
 
-export function handlePilotEvent(event) {
+function effectivePlanCalls(plan) {
+  const nodes = planCalls(plan);
+  if (nodes.length) return nodes;
+  return Array.isArray(plan?.calls) ? plan.calls.map((call) => ({ call })) : [];
+}
+
+function planCallLabel(node) {
+  const call = node?.call || {};
+  const provider = String(call.providerId || "").trim();
+  const contract = String(call.contractId || "").trim();
+  const name = String(call.name || "").trim();
+  const tail = contract ? contract.split("/").pop() : "";
+  if (provider && (name || tail)) return `${provider}.${name || tail}`;
+  return name || tail || provider || capabilityLabel(node);
+}
+
+function resolveNodeLabel(nodeState) {
+  const planNode = findPlanNode(nodeState?.planId, nodeState?.nodeIndex);
+  const desc = String(nodeState?.description || planNode?.description || "").trim();
+  if (desc) return desc;
+  const cap = planNode ? planCallLabel(planNode) : "";
+  if (cap && !/^step \d+$/i.test(cap)) return cap;
+  const leafName = String(nodeState?.leafResult?.name || nodeState?.leafResult?.contractId || "").trim();
+  if (leafName) return leafName;
+  const opId = String(nodeState?.opId || "").trim();
+  if (opId && !/^\d+-\d+$/.test(opId)) return opId;
+  return t("node {index}", { index: nodeState?.nodeIndex ?? 0 });
+}
+
+function nodeFailureDetail(nodeState) {
+  const planNode = findPlanNode(nodeState?.planId, nodeState?.nodeIndex);
+  const label = resolveNodeLabel(nodeState);
+  const rawReason = String(
+    nodeState?.leafResult?.error
+      || nodeState?.operatorDetail
+      || extractLeafOutputError(nodeState?.leafResult)
+      || "",
+  ).trim();
+  const { reason, reasonKey } = localizeBackendReasonParts(rawReason, label);
+  const nodeUpper = String(nodeState?.state || "FAILED").toUpperCase();
+  const isLeaf = isLeafExecutionNode(nodeState, planNode);
+  let i18nKey;
+  if (nodeUpper === "TIMEOUT") {
+    i18nKey = reason ? "Timed out: {label} ({reason})" : "Timed out: {label}";
+  } else if (nodeUpper === "CANCELED" || nodeUpper === "CANCELLED") {
+    i18nKey = reason ? "Canceled: {label} ({reason})" : "Canceled: {label}";
+  } else {
+    i18nKey = reason ? "Failed: {label} ({reason})" : "Failed: {label}";
+  }
+  const i18nParams = reason
+    ? { label, reason, ...(reasonKey ? { reasonKey } : {}) }
+    : { label };
+  const text = t(i18nKey, i18nParams);
+  return {
+    reason,
+    reasonKey,
+    rawReason,
+    label,
+    isLeaf,
+    isChildRollup: !isLeaf && isCompositeChildRollup(rawReason),
+    i18nKey,
+    i18nParams,
+    text,
+  };
+}
+
+function isActionableNodeFailure(item, info) {
+  const st = String(item?.state || "").toUpperCase();
+  if (["CANCELED", "CANCELLED"].includes(st)) return false;
+  const failedState = ["FAILED", "TIMEOUT"].includes(st) || item?.leafResult?.success === false;
+  return failedState && !info.isChildRollup && (info.isLeaf || Boolean(info.reason) || st === "TIMEOUT");
+}
+
+function taskStateFailureReason(taskState) {
+  const tasks = Array.isArray(taskState?.tasks) ? taskState.tasks : [];
+  for (const item of tasks) {
+    const status = String(item?.status || "").trim().toLowerCase();
+    const reason = String(item?.statusReason || "").trim();
+    if (reason && ["failed", "timeout", "canceled", "cancelled", "aborted"].includes(status)) {
+      const reasonKey = item.reasonKey || reason;
+      return { reason: t(reasonKey, item.reasonParams), reasonKey, reasonParams: item.reasonParams };
+    }
+  }
+  return null;
+}
+
+export function handlePilotEvent(event, options = {}) {
+  const source = options?.source || "task";
   if (event.kind === "text_chunk" && event.textChunk) {
     appendAgent(event.textChunk);
   } else if (event.kind === "final_text" && event.finalText) {
@@ -210,8 +670,16 @@ export function handlePilotEvent(event) {
   } else if (event.kind === "plan" && event.plan) {
     state.plan = event.plan;
     upsertPlanRecord(event.plan);
-    announcePlan(event.plan);
-    addTimeline("plan", t("live round {round}: {count} call(s)", { round: event.plan.round, count: planCalls(event.plan).length }));
+    const calls = effectivePlanCalls(event.plan);
+    if (calls.length > 0) {
+      if ((state.busy || state.taskRunning) && !state.stopInFlight) {
+        state.turnReplied = false;
+      }
+      activeTurnSawSteps = true;
+      pruneTransientStatuses();
+      announcePlan(event.plan);
+    }
+    addTimeline("plan", t("live round {round}: {count} call(s)", { round: event.plan.round, count: calls.length }));
     scheduleRender("plan");
     schedulePersist();
     refreshActivePlans();
@@ -230,7 +698,29 @@ export function handlePilotEvent(event) {
         if (Number.isFinite(Number(result.nodeIndex))) saveNodeResult(record, result);
       });
     });
-    addTimeline(event.batchResult.anyFailed ? "error" : "result", t("round {round} result", { round: event.batchResult.round }));
+    const batchPlanId = String(event.batchResult.planId || "").trim();
+    const isAbortedBatch = Boolean(batchPlanId && abortedPlanIds.has(batchPlanId));
+    if (event.batchResult.anyFailed && !isAbortedBatch) {
+      const failedNotes = (event.batchResult.results || [])
+        .map((item) => ({ item, info: nodeFailureDetail(item) }))
+        .filter(({ item, info }) => isActionableNodeFailure(item, info));
+      if (failedNotes.length) {
+        activeTurnSawSteps = true;
+        pruneTransientStatuses();
+        failedNotes.forEach(({ item, info }) => {
+          const failKey = `fail:${batchPlanId}:${item?.nodeIndex ?? info.label}`;
+          if (!recordedStepKeys.has(failKey)) {
+            recordedStepKeys.add(failKey);
+            insertTurnActivity(info.text, info.i18nKey, info.i18nParams, { isError: true });
+          }
+        });
+        addTimeline("error", failedNotes.map(({ info }) => info.text).join("; "));
+      } else {
+        addTimeline("error", t("round {round} result", { round: event.batchResult.round }));
+      }
+    } else {
+      addTimeline("result", t("round {round} result", { round: event.batchResult.round }));
+    }
     scheduleRender("plan");
     schedulePersist();
   } else if (event.kind === "node_state" && event.nodeState) {
@@ -238,7 +728,33 @@ export function handlePilotEvent(event) {
     updatePlanRecordResult(event.nodeState.planId, (record) => {
       saveNodeResult(record, event.nodeState);
     });
-    addTimeline(event.nodeState.state === "FAILED" ? "error" : "status", `${event.nodeState.opId || t("node {index}", { index: event.nodeState.nodeIndex })} ${t(event.nodeState.state)}`);
+    const nodePlanId = String(event.nodeState.planId || "").trim();
+    const isAbortedNode = Boolean(nodePlanId && abortedPlanIds.has(nodePlanId));
+    const nodeName = String(event.nodeState.state || "").toUpperCase();
+    const isFailure = ["FAILED", "TIMEOUT", "CANCELED", "CANCELLED"].includes(nodeName);
+    const info = nodeFailureDetail(event.nodeState);
+    addTimeline(isFailure ? "error" : "status", info.text);
+    if (!isAbortedNode) {
+      if (isActionableNodeFailure(event.nodeState, info)) {
+        const failKey = `fail:${nodePlanId}:${event.nodeState.nodeIndex ?? info.label}`;
+        if (!recordedStepKeys.has(failKey)) {
+          recordedStepKeys.add(failKey);
+          activeTurnSawSteps = true;
+          pruneTransientStatuses();
+          insertTurnActivity(info.text, info.i18nKey, info.i18nParams, { isError: true });
+        }
+      } else if (nodeName === "SUCCEEDED" && info.isLeaf) {
+        const planNode = findPlanNode(nodePlanId, event.nodeState.nodeIndex);
+        const desc = String(event.nodeState.description || planNode?.description || "").trim();
+        const stepKey = `${nodePlanId}:${event.nodeState.nodeIndex ?? ""}`;
+        if (desc && !recordedStepKeys.has(stepKey)) {
+          recordedStepKeys.add(stepKey);
+          activeTurnSawSteps = true;
+          pruneTransientStatuses();
+          insertTurnActivity(t("Completed: {label}", { label: desc }), "Completed: {label}", { label: desc });
+        }
+      }
+    }
     scheduleRender("plan");
     schedulePersist();
   } else if (event.kind === "task_state" && event.taskState) {
@@ -250,13 +766,22 @@ export function handlePilotEvent(event) {
       state.followLatestTask = true;
     }
     const taskStatus = String(event.taskState.status || "").trim().toLowerCase();
+    const failure = taskStateFailureReason(event.taskState);
+    const failureReason = failure?.reason || "";
+    const hasPlans = Array.isArray(event.taskState.tasks)
+      && event.taskState.tasks.some((task) => Array.isArray(task?.planIds) && task.planIds.length > 0);
+    const isErr = ["failed", "timeout"].includes(taskStatus);
+    if (isErr || hasPlans) {
+      activeTurnSawSteps = true;
+    }
     state.taskRunning = snapshotHasActiveTasks(event.taskState);
     if (state.taskRunning) {
       state.activePilotSessionId = String(event.sessionId || state.activePilotSessionId || "");
     }
     setBusy(state.activeStreams > 0 || state.taskRunning);
-    addTimeline("status", t(event.taskState.status || event.taskState.goal || "task update"));
-    const taskKey = `${taskStatus}|${String(event.taskState.goal || "")}`;
+    const taskLabel = t(event.taskState.status || event.taskState.goal || "task update");
+    addTimeline(taskStatus === "failed" ? "error" : "status", failureReason ? `${taskLabel}: ${failureReason}` : taskLabel);
+    const taskKey = `${taskStatus}|${failureReason}`;
     const taskChanged = taskKey !== state.lastTaskStatusKey;
     if (taskChanged) state.lastTaskStatusKey = taskKey;
     // A finished task can arrive without a final reply; fold the activity run
@@ -264,9 +789,31 @@ export function handlePilotEvent(event) {
     if (!state.taskRunning && TASK_TERMINAL.includes(taskStatus)) {
       state.turnReplied = true;
     }
-    if (taskChanged) {
+    if (isErr && taskChanged) {
+      pruneTransientStatuses();
+      if (failureReason) {
+        insertTurnActivity(t("Task failed: {reason}", failure), "Task failed: {reason}", failure, { isError: true });
+      } else {
+        const hasNodeFail = [...recordedStepKeys].some((key) => key.startsWith("fail:"));
+        if (!hasNodeFail) {
+          const taskText = event.taskState.status || event.taskState.goal || "Task state updated.";
+          insertTurnActivity(t(taskText), taskText, null, { isError: true });
+        }
+      }
+    } else if (["done", "completed"].includes(taskStatus)) {
+      pruneTransientStatuses();
+      if (activeTurnSawSteps && !activeTurnCompletedNoted) {
+        activeTurnCompletedNoted = true;
+        const elapsed = activeTurnStartedAt ? formatDuration(Date.now() - activeTurnStartedAt) : "";
+        if (elapsed) {
+          insertTurnActivity(t("Completed in {duration}", { duration: elapsed }), "Completed in {duration}", { duration: elapsed });
+        } else {
+          insertTurnActivity(t("done"), "done");
+        }
+      }
+    } else if (taskChanged && taskStatus && !["canceled", "cancelled", "aborted"].includes(taskStatus)) {
       const taskText = event.taskState.status || event.taskState.goal || "Task state updated.";
-      addStatusLine(t(taskText), "activity", taskText);
+      upsertTransientStatus(t(taskText), taskText);
     }
     // Dedupe can swallow the line above; the fold still has to happen.
     if (state.turnReplied) scheduleRender("messages");
@@ -275,34 +822,103 @@ export function handlePilotEvent(event) {
   } else if (event.kind === "status" && event.status) {
     const turnMatch = String(event.status.message || "").match(/^turn_id=(.+)$/);
     if (turnMatch) {
+      const wasFreshTurn = !state.activeTurnId;
       state.activeTurnId = turnMatch[1];
       state.activePilotSessionId = String(event.status.sessionId || event.sessionId || "");
       // A new turn is waiting for its answer again.
       state.turnReplied = false;
       state.lastTaskStatusKey = "";
+      if (wasFreshTurn && !activeTurnStartedAt) {
+        beginTurnProgress({ reset: true });
+      }
       return;
     }
-    if ([1, 2].includes(Number(event.status.state))) {
-      state.activeTurnId = "";
-      state.activePilotSessionId = "";
-      state.taskRunning = false;
-      // The turn is over even if the socket lingers for TTS: fold the run.
-      state.turnReplied = true;
-      setBusy(state.activeStreams > 0);
-      // Completed/Failed usually arrive without a message. Without this line
-      // the activity group kept previewing the last "in_progress" status and
-      // looked like it was still running after the answer.
-      if (!event.status.message) {
-        const doneKey = Number(event.status.state) === 1 ? "done" : "failed";
-        addStatusLine(t(doneKey), "activity", doneKey);
+    const statusState = Number(event.status.state);
+    const statusMessage = String(event.status.message || "").trim();
+    const stopStatusInfo = parseStopRequestedStatus(statusMessage);
+    const errorInfo = event.status.errorInfo;
+    const translatedStatus = errorInfo
+      ? t(errorInfo.summary, errorInfo.summaryParams)
+      : stopStatusInfo ? stopStatusInfo.text : translatePilotStatus(statusMessage);
+    const isTerminalStatus = [1, 2].includes(statusState);
+    if (isTerminalStatus) {
+      pruneTransientStatuses();
+      if (source !== "abort") {
+        state.activeTurnId = "";
+        state.activePilotSessionId = "";
+        state.taskRunning = false;
+        // The turn is over even if the socket lingers for TTS: fold the run.
+        state.turnReplied = true;
+        if (statusState === 2 && state.taskState && snapshotHasActiveTasks(state.taskState)) {
+          const reason = translatedStatus || t("Task failed");
+          state.taskState = {
+            ...state.taskState,
+            status: "failed",
+            tasks: (state.taskState.tasks || []).map((task) => (taskIsActive(task)
+              ? { ...task, status: "failed", statusReason: task.statusReason || reason }
+              : task)),
+          };
+          renderPlan();
+          schedulePersist();
+        }
+        setBusy(state.activeStreams > 0);
+        // Completed/Failed usually arrive without a message. Show duration when a
+        // plan/task executed or when the turn failed, while keeping pure Q&A clean.
+        if (!statusMessage && (statusState === 2 || activeTurnSawSteps) && !activeTurnCompletedNoted) {
+          activeTurnCompletedNoted = true;
+          const elapsed = activeTurnStartedAt ? formatDuration(Date.now() - activeTurnStartedAt) : "";
+          const errExtra = statusState === 2 ? { isError: true } : {};
+          const turnStart = lastUserMessageIndex() + 1;
+          const hasFailureRow = statusState === 2 && (
+            [...recordedStepKeys].some((key) => key.startsWith("fail:"))
+            || state.messages.slice(turnStart).some((item) => item.role === "status" && item.isError)
+          );
+          if (elapsed) {
+            const durationKey = statusState === 1 ? "Completed in {duration}" : "Failed after {duration}";
+            insertTurnActivity(t(durationKey, { duration: elapsed }), durationKey, { duration: elapsed }, errExtra);
+          } else if (statusState === 1 || !hasFailureRow) {
+            const doneKey = statusState === 1 ? "done" : "failed";
+            insertTurnActivity(t(doneKey), doneKey, null, errExtra);
+          }
+        }
       }
     }
+    const isFailedStatus = statusState === 2;
     addTimeline(
-      "status",
-      event.status.message ? t(event.status.message) : t("state {state}", { state: event.status.state }),
+      isFailedStatus ? "error" : (source === "abort" ? "cancel" : "status"),
+      translatedStatus || t("state {state}", { state: event.status.state }),
     );
-    if (event.status.message) {
-      addStatusLine(t(event.status.message), "activity", event.status.message);
+    if ((statusMessage || isFailedStatus) && source !== "abort") {
+      if (isFailedStatus && statusMessage !== "interrupted") {
+        addErrorMessage(event.status.errorInfo || { summary: "Task failed", detail: statusMessage });
+      } else if (statusMessage === "interrupted") {
+        if (isTerminalStatus) {
+          if (!state.stopInFlight) {
+            insertTurnActivity(translatedStatus, "interrupted");
+          }
+        } else {
+          upsertTransientStatus(translatedStatus, "interrupted");
+        }
+      } else if (/^stop requested for this session;/i.test(statusMessage)) {
+        const key = stopStatusInfo?.i18nKey || statusMessage;
+        const params = stopStatusInfo?.i18nParams || null;
+        if (isTerminalStatus) {
+          insertTurnActivity(translatedStatus, key, params);
+        } else {
+          upsertTransientStatus(translatedStatus, key, params);
+        }
+      } else if (isTransientPilotStatus(statusMessage) && !isTerminalStatus) {
+        upsertTransientStatus(translatedStatus, statusMessage);
+      } else {
+        insertTurnActivity(translatedStatus, statusMessage);
+      }
+    }
+    if (isTerminalStatus) {
+      if (source !== "abort") {
+        activeTurnStartedAt = 0;
+        activeTurnSawSteps = false;
+        activeTurnCompletedNoted = false;
+      }
     }
   }
 }
@@ -371,6 +987,9 @@ export function hasActiveTurn() {
 }
 
 export function addMessage(role, text, meta = "", attachments = [], extra = {}) {
+  if (role === "user") {
+    pruneTransientStatuses();
+  }
   const id = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
   state.messages.push({ at: Date.now(), ...extra, id, role, text, meta, attachments });
   if (role !== "agent") state.activeAgentId = null;
@@ -386,18 +1005,47 @@ export function addMessage(role, text, meta = "", attachments = [], extra = {}) 
   return id;
 }
 
+export function addErrorMessage(payload) {
+  pruneTransientStatuses();
+  if (typeof payload === "string") {
+    const clean = payload.trim() || "Task failed";
+    return addMessage("error", t(clean), "", [], {
+      i18nKey: clean,
+    });
+  }
+  const summaryKey = String(payload?.summary || payload?.error || "Task failed").trim() || "Task failed";
+  const summaryParams = payload?.summaryParams || null;
+  const detail = String(payload?.detail || "").trim();
+  const code = String(payload?.code || "").trim();
+  const category = String(payload?.category || "").trim();
+  return addMessage("error", t(summaryKey, summaryParams || undefined), "", [], {
+    i18nKey: summaryKey,
+    ...(summaryParams ? { i18nParams: summaryParams } : {}),
+    ...(detail && detail !== summaryKey ? { errorDetail: detail } : {}),
+    ...(code ? { errorCode: code } : {}),
+    ...(category ? { errorCategory: category } : {}),
+  });
+}
+
 /// Ambient narration. `kind` is "activity" for the folded activity group and
 /// "milestone" for lifecycle notices (new session, abort) that deserve their
 /// own centered divider.
-export function addStatusLine(text, kind = "activity", i18nKey = "", i18nParams = null) {
+export function addStatusLine(text, kind = "activity", i18nKey = "", i18nParams = null, extra = {}) {
+  if (extra?.transient && kind !== "milestone") {
+    return upsertTransientStatus(text, i18nKey, i18nParams, { ...extra, statusKind: kind });
+  }
   const clean = String(text || "").trim();
   if (!clean) return null;
+  if (kind !== "milestone") {
+    return insertTurnActivity(clean, i18nKey, i18nParams, { ...extra, statusKind: kind });
+  }
   const now = Date.now();
   const last = state.messages[state.messages.length - 1];
-  if (last?.role === "status" && last.text === clean && now - (last.at || 0) < 5000) {
+  if (last?.role === "status" && !last.transient && last.text === clean && now - (last.at || 0) < 5000) {
     return last.id;
   }
   return addMessage("status", clean, "", [], {
+    ...extra,
     statusKind: kind,
     ...(i18nKey ? { i18nKey, i18nParams } : {}),
   });
@@ -405,23 +1053,37 @@ export function addStatusLine(text, kind = "activity", i18nKey = "", i18nParams 
 
 export function announcePlan(plan) {
   const round = Number(plan?.round ?? 0);
-  if (!round) return;
-  const last = state.messages[state.messages.length - 1];
-  if (last?.role === "status" && last.planRound === round) return;
-  const calls = planCalls(plan);
-  const names = calls.map((node) => capabilityLabel(node)).filter(Boolean);
+  if (!Number.isFinite(round)) return;
+  const planId = String(plan?.planId || "").trim();
+  const lastUserIdx = lastUserMessageIndex();
+  const insertAt = findTurnInsertIndex();
+  const last = insertAt > lastUserIdx + 1 ? state.messages[insertAt - 1] : null;
+  if (last?.role === "status" && last.statusKind === "plan" && (planId ? last.planId === planId : last.planRound === round)) {
+    return;
+  }
+  const calls = effectivePlanCalls(plan);
+  if (!calls.length) return;
+  const rawNames = calls.map((node) => planCallLabel(node)).filter(Boolean);
+  const names = [];
+  const seen = new Set();
+  rawNames.forEach((name) => {
+    if (!seen.has(name)) {
+      seen.add(name);
+      names.push(name);
+    }
+  });
+  if (!names.length) return;
   const preview = names.slice(0, 3).join(", ");
   const suffix = names.length > 3
     ? ` ${t("and {count} more", { count: names.length - 3 })}`
     : "";
-  const i18nKey = names.length ? "Calling {names}" : "RTDL plan round {round}";
-  const i18nParams = names.length ? { names: `${preview}${suffix}` } : { round };
-  addMessage(
-    "status",
+  const i18nKey = "Calling {names}";
+  const i18nParams = { names: `${preview}${suffix}` };
+  insertTurnActivity(
     t(i18nKey, i18nParams),
-    "",
-    [],
-    { statusKind: "plan", planRound: round, planNames: names, i18nKey, i18nParams },
+    i18nKey,
+    i18nParams,
+    { statusKind: "plan", planId, planRound: round, planNames: names },
   );
 }
 
@@ -436,6 +1098,7 @@ export function appendAgent(text) {
   // The reply has begun: activity groups above it should fold immediately.
   state.turnReplied = true;
   if (!state.activeAgentId) {
+    pruneTransientStatuses();
     state.activeAgentId = addMessage("agent", "", "Robonix");
   }
   const msg = state.messages.find((item) => item.id === state.activeAgentId);
@@ -478,10 +1141,12 @@ export function renderStreamingAgent() {
 export function finalizeAgent(text) {
   if (!text) {
     state.activeAgentId = null;
+    renderMessages();
     return;
   }
   // Covers replies that arrive as one final_text with no streamed chunks.
   state.turnReplied = true;
+  pruneTransientStatuses();
   // Status lines interleaved mid-turn clear `activeAgentId` (addMessage drops it
   // for every non-agent role), so a FinalText arriving right after a status such
   // as "Plan control accepted" would open a second bubble for text that was
@@ -497,12 +1162,20 @@ export function finalizeAgent(text) {
       break;
     }
   }
-  const msg = targetId
-    ? state.messages.find((item) => item.id === targetId)
-    : null;
-  if (msg) {
+  const msgIdx = targetId
+    ? state.messages.findIndex((item) => item.id === targetId)
+    : -1;
+  if (msgIdx !== -1) {
+    const msg = state.messages[msgIdx];
     const current = msg.text || "";
     msg.text = mergeFinalText(current, text);
+    const hasTrailingStatus = state.messages
+      .slice(msgIdx + 1)
+      .some((item) => item.role === "status");
+    if (hasTrailingStatus) {
+      state.messages.splice(msgIdx, 1);
+      state.messages.push(msg);
+    }
   } else {
     addMessage("agent", text, "Robonix");
   }
@@ -725,7 +1398,7 @@ export function appendInline(parent, text) {
 /// folds between conversational turns. Milestones stay outside the run.
 export function isActivityMessage(message) {
   if (message.role !== "status") return false;
-  const kind = message.statusKind || (message.planRound ? "plan" : "activity");
+  const kind = message.statusKind || (message.planRound != null ? "plan" : "activity");
   return kind !== "milestone";
 }
 
@@ -734,7 +1407,7 @@ export function activityTime(message) {
 }
 
 export function activityLink(message) {
-  if (!message.planRound) return null;
+  if (message.planRound == null) return null;
   const action = document.createElement("button");
   action.type = "button";
   action.className = "message-link";
@@ -751,16 +1424,30 @@ export function activityLink(message) {
 export function messageText(message) {
   if (!message) return "";
   if (message.statusKind === "plan" && Array.isArray(message.planNames)) {
-    if (!message.planNames.length) {
+    const uniqueNames = [];
+    const seen = new Set();
+    message.planNames.forEach((name) => {
+      if (name && !seen.has(name)) {
+        seen.add(name);
+        uniqueNames.push(name);
+      }
+    });
+    if (!uniqueNames.length) {
       return t("RTDL plan round {round}", { round: message.planRound });
     }
-    const preview = message.planNames.slice(0, 3).join(", ");
-    const suffix = message.planNames.length > 3
-      ? ` ${t("and {count} more", { count: message.planNames.length - 3 })}`
+    const preview = uniqueNames.slice(0, 3).join(", ");
+    const suffix = uniqueNames.length > 3
+      ? ` ${t("and {count} more", { count: uniqueNames.length - 3 })}`
       : "";
     return t("Calling {names}", { names: `${preview}${suffix}` });
   }
-  if (message.i18nKey) return t(message.i18nKey, message.i18nParams || undefined);
+  if (message.i18nKey) {
+    let params = message.i18nParams;
+    if (params && params.reasonKey) {
+      params = { ...params, reason: t(params.reasonKey, params.reasonParams) };
+    }
+    return t(message.i18nKey, params || undefined);
+  }
   // Rows persisted before i18nKey existed only carry text, which may be the
   // English key or an already translated Chinese value.
   if (message.role === "status") return window.RobonixI18N?.translateStored?.(message.text) || message.text || "";
@@ -769,7 +1456,7 @@ export function messageText(message) {
 
 export function activityRow(message) {
   const row = document.createElement("div");
-  row.className = "activity-row";
+  row.className = `activity-row${isFailureActivityEntry(message) ? " is-error" : ""}`;
   const stamp = activityTime(message);
   if (stamp) {
     const time = document.createElement("span");
@@ -786,11 +1473,32 @@ export function activityRow(message) {
   return row;
 }
 
+const FAILURE_STATUS_I18N_KEYS = new Set([
+  "failed",
+  "Failed after {duration}",
+  "Failed: {label}",
+  "Failed: {label} ({reason})",
+  "Timed out: {label}",
+  "Timed out: {label} ({reason})",
+  "Task failed: {reason}",
+]);
+
+function isFailureActivityEntry(entry) {
+  if (entry?.isError || entry?.statusKind === "error") return true;
+  if (entry?.i18nKey) return FAILURE_STATUS_I18N_KEYS.has(entry.i18nKey);
+  return /\b(failed|timeout|timed out)\b/i.test(String(entry?.text || ""));
+}
+
+function activityGroupKey(entries) {
+  const durable = entries.find((item) => !item?.transient);
+  return (durable || entries[0]).id;
+}
+
 /// One lone status is already a single line, so it does not earn a disclosure
 /// control; the group header only appears once there is something to fold.
 export function renderActivityLine(message, live) {
   const line = document.createElement("div");
-  line.className = `activity-line${live ? " live" : ""}`;
+  line.className = `activity-line${live ? " live" : ""}${isFailureActivityEntry(message) ? " has-error" : ""}`;
   const dot = document.createElement("span");
   dot.className = "activity-dot";
   line.appendChild(dot);
@@ -801,11 +1509,12 @@ export function renderActivityLine(message, live) {
 /// `live` is true while we are still waiting for the robot's reply and this is
 /// the newest block on screen: the run stays open and follows its own tail.
 export function renderActivityGroup(entries, live) {
-  const key = entries[0].id;
+  const key = activityGroupKey(entries);
   const stored = state.expandedActivities.get(key);
   const open = stored === undefined ? live : stored;
+  const hasError = entries.some(isFailureActivityEntry);
   const group = document.createElement("section");
-  group.className = `activity-group${live ? " live" : ""}${open ? " open" : ""}`;
+  group.className = `activity-group${live ? " live" : ""}${open ? " open" : ""}${hasError ? " has-error" : ""}`;
 
   const summary = document.createElement("button");
   summary.type = "button";
@@ -817,20 +1526,25 @@ export function renderActivityGroup(entries, live) {
   dot.className = "activity-dot";
   const count = document.createElement("span");
   count.className = "activity-count";
-  count.textContent = t("{count} activity events", { count: entries.length });
+  count.textContent = live
+    ? t("{count} steps in progress", { count: entries.length })
+    : t("{count} execution steps", { count: entries.length });
   const preview = document.createElement("span");
   preview.className = "activity-preview";
   preview.textContent = messageText(entries[entries.length - 1]);
   const chevron = document.createElement("span");
   chevron.className = "activity-chevron";
   chevron.setAttribute("aria-hidden", "true");
-  chevron.textContent = "▾";
+  chevron.innerHTML = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>`;
   summary.append(dot, count, preview, chevron);
 
+  const accordion = document.createElement("div");
+  accordion.className = "activity-accordion";
   const body = document.createElement("div");
   body.className = "activity-body";
-  body.hidden = !open;
+  body.setAttribute("aria-hidden", String(!open));
   entries.forEach((entry) => body.appendChild(activityRow(entry)));
+  accordion.appendChild(body);
 
   summary.addEventListener("click", () => {
     const next = summary.getAttribute("aria-expanded") !== "true";
@@ -838,11 +1552,11 @@ export function renderActivityGroup(entries, live) {
     summary.setAttribute("aria-expanded", String(next));
     summary.title = t(next ? "Collapse activity" : "Expand activity");
     group.classList.toggle("open", next);
-    body.hidden = !next;
+    body.setAttribute("aria-hidden", String(!next));
     if (next) body.scrollTop = body.scrollHeight;
   });
 
-  group.append(summary, body);
+  group.append(summary, accordion);
   return group;
 }
 
@@ -874,6 +1588,8 @@ export function renderMessageElement(message) {
     el.appendChild(meta);
   }
   if (message.role === "agent") {
+    const isStreaming = message.id === state.activeAgentId;
+    if (isStreaming) el.classList.add("is-streaming");
     const header = document.createElement("div");
     header.className = "assistant-header";
     const avatar = document.createElement("div");
@@ -884,12 +1600,75 @@ export function renderMessageElement(message) {
     name.className = "assistant-name";
     name.textContent = "Robonix";
     header.append(avatar, name);
+    if (isStreaming) {
+      const streamingPill = document.createElement("span");
+      streamingPill.className = "assistant-streaming-pill";
+      streamingPill.textContent = t("Responding…");
+      header.appendChild(streamingPill);
+    }
+    const clock = formatClockTime(message.at);
+    if (clock) {
+      const time = document.createElement("span");
+      time.className = "assistant-time";
+      time.textContent = clock;
+      header.appendChild(time);
+    }
     el.appendChild(header);
 
     const body = document.createElement("div");
     body.className = "agent-markdown-body";
     appendAgentMarkdown(body, message);
     el.appendChild(body);
+  } else if (message.role === "error") {
+    const row = document.createElement("div");
+    row.className = "error-row";
+
+    const dot = document.createElement("span");
+    dot.className = "error-dot";
+    dot.setAttribute("aria-hidden", "true");
+    row.appendChild(dot);
+
+    const summary = document.createElement("span");
+    summary.className = "error-summary";
+    summary.textContent = messageText(message);
+    row.appendChild(summary);
+
+    const hasDetail = Boolean(message.errorDetail || message.errorCode);
+    let detailPanel = null;
+    if (hasDetail) {
+      const actions = document.createElement("span");
+      actions.className = "error-inline-actions";
+      const detailOpen = expandedErrorDetails.has(message.id);
+      detailPanel = document.createElement("div");
+      detailPanel.className = "error-detail-panel";
+      detailPanel.hidden = !detailOpen;
+      const pre = document.createElement("pre");
+      pre.className = "error-detail-pre";
+      pre.textContent = message.errorDetail || message.errorCode;
+      detailPanel.appendChild(pre);
+      const infoBtn = document.createElement("button");
+      infoBtn.type = "button";
+      infoBtn.className = `error-icon-btn error-info-btn${detailOpen ? " active" : ""}`;
+      const detailTitle = message.errorCode
+        ? `${t("Technical details")} (${message.errorCode})`
+        : t("Technical details");
+      infoBtn.title = detailTitle;
+      infoBtn.setAttribute("aria-label", detailTitle);
+      infoBtn.setAttribute("aria-expanded", String(detailOpen));
+      infoBtn.innerHTML = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>`;
+      infoBtn.addEventListener("click", () => {
+        const next = detailPanel.hidden;
+        if (next) expandedErrorDetails.add(message.id);
+        else expandedErrorDetails.delete(message.id);
+        detailPanel.hidden = !next;
+        infoBtn.setAttribute("aria-expanded", String(next));
+        infoBtn.classList.toggle("active", next);
+      });
+      actions.appendChild(infoBtn);
+      row.appendChild(actions);
+    }
+    el.appendChild(row);
+    if (detailPanel) el.appendChild(detailPanel);
   } else {
     el.appendChild(document.createTextNode(message.text));
   }
@@ -927,13 +1706,15 @@ export function messageBlockKey(block, live) {
   const lang = window.RobonixI18N?.lang?.() || "";
   if (block.activity) {
     const entries = block.activity;
-    const first = entries[0].id;
+    const first = activityGroupKey(entries);
     const expanded = state.expandedActivities.get(first);
-    return `a|${lang}|${live}|${expanded}|${entries.map((entry) => entry.id).join(",")}`;
+    return `a|${lang}|${live}|${expanded}|${entries.map((entry) => `${entry.id}:${entry.text}`).join(",")}`;
   }
   const message = block.message;
   const attachments = (message.attachments || []).map((item) => (item?.dataUrl ? "d" : "k")).join("");
-  return `m|${lang}|${message.id}|${message.role}|${message.statusKind || ""}|${message.meta || ""}|${attachments}|${String(message.text || "").length}|${message.text}`;
+  const detailOpen = message.role === "error" ? expandedErrorDetails.has(message.id) : false;
+  const isStreaming = Boolean(message.role === "agent" && message.id === state.activeAgentId);
+  return `m|${lang}|${message.id}|${message.role}|${message.statusKind || ""}|${message.meta || ""}|${message.errorCode || ""}|${Boolean(message.errorDetail)}|${detailOpen}|${isStreaming}|${attachments}|${String(message.text || "").length}|${message.text}`;
 }
 
 export function renderMessages() {
@@ -973,12 +1754,14 @@ export function renderMessages() {
     renderedMessageBlocks = [];
     const empty = document.createElement("div");
     empty.className = "empty-chat-hero";
-    empty.innerHTML = `
-      <div class="empty-chat-avatar" aria-hidden="true">
-        ${robonixMarkSvg(34, 34)}
-      </div>
-      <h3 class="empty-chat-title">Robonix</h3>
-    `;
+    const avatar = document.createElement("div");
+    avatar.className = "empty-chat-avatar";
+    avatar.setAttribute("aria-hidden", "true");
+    avatar.innerHTML = robonixMarkSvg(34, 34);
+    const title = document.createElement("h3");
+    title.className = "empty-chat-title";
+    title.textContent = "Robonix";
+    empty.append(avatar, title);
     root.appendChild(empty);
     if (stick) root.scrollTop = root.scrollHeight;
     return;
@@ -999,7 +1782,7 @@ export function renderMessages() {
     else root.appendChild(el);
     if (live) {
       const body = el.querySelector(".activity-body");
-      if (body && !body.hidden) body.scrollTop = body.scrollHeight;
+      if (body && el.classList.contains("open")) body.scrollTop = body.scrollHeight;
     }
     return { key, el };
   });
@@ -1044,9 +1827,20 @@ export function setBusy(value) {
   state.busy = value;
   // Idle is the final "reply is over" signal for streams that end without a
   // final_text or a terminal task state.
-  if (wasBusy && !value && !state.turnReplied) {
-    state.turnReplied = true;
-    renderMessages();
+  if (wasBusy && !value) {
+    pruneTransientStatuses();
+    if (!state.turnReplied || state.activeAgentId) {
+      state.turnReplied = true;
+      state.activeAgentId = null;
+      renderMessages();
+    }
+  }
+  maybe("composer")?.classList.toggle("steer-active", value);
+  const input = maybe("taskInput");
+  if (input) {
+    input.placeholder = value
+      ? t("Steer running task...")
+      : t("Type a message or press F2 to speak...");
   }
   const sendBtn = maybe("sendButton");
   if (sendBtn) {
@@ -1065,7 +1859,7 @@ export function setBusy(value) {
   // and the "abort the running task first" guard never gets to explain
   // itself, which reads as the control being broken.
   if (maybe("newSessionAction")) $("newSessionAction").disabled = false;
-  if (!value) resetStopState();
+  if (!value && !state.stopInFlight) resetStopState();
   maybe("voiceButton")?.classList.toggle("busy", value);
   document.querySelectorAll("[data-page-action='voice-start']").forEach((button) => {
     button.classList.toggle("busy", value);
@@ -1085,7 +1879,7 @@ export function beginStream(socket = null) {
 }
 
 export function endStream(socket = null) {
-  if (socket) state.interactionSockets.delete(socket);
+  if (socket && !state.interactionSockets.delete(socket)) return;
   state.activeStreams = Math.max(0, state.activeStreams - 1);
   setBusy(state.activeStreams > 0 || state.taskRunning);
 }

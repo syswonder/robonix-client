@@ -58,6 +58,32 @@ class PilotEventTaskStateTest(unittest.TestCase):
 
         self.assertEqual(data["taskState"]["tasks"], [])
 
+    def test_status_state_2_includes_error_info_except_interrupted(self):
+        failed = pilot_pb2.PilotEvent()
+        failed.event_kind = 1
+        failed.session_id = "s1"
+        failed.status.session_id = "s1"
+        failed.status.state = 2
+        failed.status.message = "open VLM chat stream: HTTP 401"
+
+        data = transport.pilot_event_to_dict(failed)
+        self.assertEqual(data["status"]["errorInfo"]["category"], "auth")
+        self.assertEqual(
+            data["status"]["errorInfo"]["summary"],
+            "VLM authentication or permission failed (HTTP {status})",
+        )
+        self.assertEqual(data["status"]["errorInfo"]["summaryParams"], {"status": 401})
+
+        interrupted = pilot_pb2.PilotEvent()
+        interrupted.event_kind = 1
+        interrupted.session_id = "s1"
+        interrupted.status.session_id = "s1"
+        interrupted.status.state = 2
+        interrupted.status.message = "interrupted"
+
+        interrupted_data = transport.pilot_event_to_dict(interrupted)
+        self.assertNotIn("errorInfo", interrupted_data["status"])
+
 
 if __name__ == "__main__":
     unittest.main()

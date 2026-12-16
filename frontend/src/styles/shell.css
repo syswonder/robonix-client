@@ -8,6 +8,7 @@
   --panel-3: #222737;
   --line: rgba(255, 255, 255, 0.08);
   --line-soft: rgba(255, 255, 255, 0.045);
+  --highlight-inset: inset 0 1px 0 rgba(255, 255, 255, 0.045);
   --text: #f3f4f6;
   --muted: #9ca3af;
   --dim: #6b7280;
@@ -40,11 +41,11 @@
 
 @keyframes shimmer {
   0% {
-    background-position: 200% 0;
+    background-position: 100% 0;
   }
 
   100% {
-    background-position: -200% 0;
+    background-position: 0% 0;
   }
 }
 
@@ -54,11 +55,35 @@
   }
 
   70% {
-    box-shadow: 0 0 0 10px rgba(170, 123, 236, 0);
+    box-shadow: 0 0 0 9px rgba(170, 123, 236, 0);
   }
 
   100% {
     box-shadow: 0 0 0 0 rgba(170, 123, 236, 0);
+  }
+}
+
+@keyframes dotBreathe {
+  0%,
+  100% {
+    opacity: 0.92;
+    transform: scale(1);
+  }
+
+  50% {
+    opacity: 0.58;
+    transform: scale(0.88);
+  }
+}
+
+@keyframes caretPulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+
+  50% {
+    opacity: 0.25;
   }
 }
 
@@ -79,12 +104,22 @@
 @keyframes fadeIn {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translateY(4px);
   }
 
   to {
     opacity: 1;
     transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
 }
 
@@ -547,19 +582,19 @@ select {
 }
 
 .settings-trigger-btn.active .settings-trigger-arrow {
-  color: #aa7bec;
+  color: var(--accent);
   transform: translateX(3px);
 }
 
 .conversation-header {
-  min-height: 48px;
+  min-height: 44px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 8px 20px;
-  border-bottom: 1px solid var(--line-soft);
-  background: color-mix(in srgb, var(--rail) 75%, transparent);
+  padding: 6px 20px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.035);
+  background: color-mix(in srgb, var(--rail) 55%, transparent);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
   z-index: 10;
@@ -1008,14 +1043,14 @@ h1 {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  height: 34px;
-  padding: 0 11px;
-  background: rgba(255, 255, 255, 0.035);
-  border: 1px solid var(--line);
+  height: 32px;
+  padding: 0 10px;
+  background: rgba(255, 255, 255, 0.02);
+  border: 1px solid transparent;
   border-radius: 8px;
   color: var(--text);
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
   font-size: 12px;
   text-decoration: none;
 }
@@ -1025,13 +1060,14 @@ h1 {
   height: 6px;
   border-radius: 999px;
   background: #64748b;
-  transition: all 0.2s ease;
+  transition: all 0.25s ease;
   flex-shrink: 0;
 }
 
 .endpoint-badge.online .endpoint-status-dot {
   background: var(--success);
-  box-shadow: 0 0 6px color-mix(in srgb, var(--success) 70%, transparent);
+  box-shadow: 0 0 7px color-mix(in srgb, var(--success) 65%, transparent);
+  animation: dotBreathe 3.2s ease-in-out infinite;
 }
 
 .endpoint-badge.offline .endpoint-status-dot {
@@ -1106,28 +1142,42 @@ h1 {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  height: 34px;
-  min-height: 34px;
-  padding: 0 12px;
+  gap: 7px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 11px;
   color: #e2e8f0;
   white-space: nowrap;
   min-width: 0;
   flex: 0 0 auto;
-  background: rgba(255, 255, 255, 0.035);
+  background: rgba(255, 255, 255, 0.03);
   border: 1px solid var(--line);
   border-radius: 8px;
+  box-shadow: var(--highlight-inset);
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
-  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease, transform 0.12s ease;
+}
+
+/* Prevent cockpit.css .status-chip::before from injecting a duplicate dot into the top command bar. */
+.command-bar .status-chip::before {
+  content: none;
+  display: none;
+}
+
+.command-bar .status-chip {
+  border-radius: 8px;
+}
+
+.status-chip:active {
+  transform: scale(0.98);
 }
 
 .status-chip:hover {
-  background: rgba(255, 255, 255, 0.07);
-  border-color: rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.065);
+  border-color: rgba(255, 255, 255, 0.16);
   color: #fff;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
 }
 
 .status-dot-wrap {
@@ -1145,20 +1195,23 @@ h1 {
   height: 7px;
   border-radius: 999px;
   background: var(--success);
-  box-shadow: 0 0 6px color-mix(in srgb, var(--success) 50%, transparent);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--success) 55%, transparent);
   position: relative;
   z-index: 1;
-  transition: background-color 0.2s, box-shadow 0.2s;
+  transition: background-color 0.22s ease, box-shadow 0.22s ease;
+  animation: dotBreathe 3.2s ease-in-out infinite;
 }
 
 .status-chip.offline .dot {
   background: var(--danger);
   box-shadow: 0 0 6px color-mix(in srgb, var(--danger) 50%, transparent);
+  animation: none;
 }
 
 .status-chip.degraded .dot {
   background: var(--warning);
   box-shadow: 0 0 6px color-mix(in srgb, var(--warning) 50%, transparent);
+  animation: dotBreathe 1.8s ease-in-out infinite;
 }
 
 .handsfree-chip {
@@ -1237,6 +1290,11 @@ h1 {
 
 .handsfree-chip.unavailable {
   border-style: dashed;
+  opacity: 0.72;
+}
+
+.handsfree-chip.unavailable:hover {
+  opacity: 1;
 }
 
 .handsfree-chip.error {
@@ -1352,21 +1410,6 @@ h1 {
   border-color: var(--accent-focus-ring);
 }
 
-/* Keyboard hint riding inside the button it belongs to. Nobody discovers F2
-   from a tooltip they never hover. */
-.btn-key {
-  margin-left: 7px;
-  padding: 1px 5px;
-  border: 1px solid currentColor;
-  border-radius: 4px;
-  opacity: 0.55;
-  font-family: inherit;
-  font-size: 10px;
-  font-weight: 700;
-  line-height: 1.5;
-  letter-spacing: 0.02em;
-}
-
 .finish-button {
   color: var(--warning);
   border-color: color-mix(in srgb, var(--warning) 36%, transparent);
@@ -1390,8 +1433,8 @@ h1 {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 34px;
-  min-height: 34px;
+  height: 32px;
+  min-height: 32px;
   padding: 0 12px;
   min-width: 0;
   border-radius: 8px;
@@ -1400,15 +1443,20 @@ h1 {
   font-weight: 600;
   border: 1px solid var(--accent-focus-ring);
   background: var(--accent-gradient);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 2px 10px color-mix(in srgb, var(--accent-indigo) 32%, transparent);
   color: #fff;
   cursor: pointer;
-  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: filter 0.18s ease, box-shadow 0.18s ease, transform 0.12s ease;
 }
 
 .connect-button:hover:not(:disabled) {
   background: var(--accent-gradient-rev);
   border-color: var(--accent-focus-ring);
-  box-shadow: 0 0 12px var(--accent-active-border);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 0 14px var(--accent-active-border);
+}
+
+.connect-button:active:not(:disabled) {
+  transform: scale(0.97);
 }
 
 .connect-button .connect-icon {

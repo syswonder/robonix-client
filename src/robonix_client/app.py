@@ -11,7 +11,6 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-import grpc
 import yaml
 from fastapi import FastAPI, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.exception_handlers import request_validation_exception_handler
@@ -498,7 +497,7 @@ async def task_ws(ws: WebSocket) -> None:
         steer = payload_steer(payload)
         expected_turn_id = payload_expected_turn_id(payload)
         if not text and not attachments:
-            await ws.send_json({"type": "error", "error": "empty task"})
+            await send_error(ws, "empty task")
             return
         await ws.send_json({"type": "accepted", "sessionId": settings.session_id})
         await relay_events(ws, submit_text(
@@ -511,10 +510,8 @@ async def task_ws(ws: WebSocket) -> None:
         await ws.send_json({"type": "done"})
     except WebSocketDisconnect:
         return
-    except grpc.aio.AioRpcError as exc:
-        await send_error(ws, f"gRPC {exc.code().name}: {exc.details()}")
     except Exception as exc:
-        await send_error(ws, str(exc))
+        await send_error(ws, exc)
 
 
 @app.websocket("/ws/abort")
@@ -528,7 +525,5 @@ async def abort_ws(ws: WebSocket) -> None:
         await ws.send_json({"type": "done"})
     except WebSocketDisconnect:
         return
-    except grpc.aio.AioRpcError as exc:
-        await send_error(ws, f"gRPC {exc.code().name}: {exc.details()}")
     except Exception as exc:
-        await send_error(ws, str(exc))
+        await send_error(ws, exc)
