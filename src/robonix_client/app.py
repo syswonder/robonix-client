@@ -28,6 +28,7 @@ from .api_common import (
 )
 from .audio_reverse_bridge import AudioReverseBridge
 from .gateway_api import (
+    default_gateway_url,
     gateway_session,
     gateway_url,
     normalize_gateway_url,
@@ -151,9 +152,21 @@ async def lifespan(app):
 
 
 app = FastAPI(title="Robonix Client", version="0.1.0", lifespan=lifespan)
+
+
+def _effective_robot_host(saved: dict[str, Any]) -> str:
+    """An explicit --robot-host wins over the saved host, which wins over the default."""
+    host, _ = _split_default_atlas(os.environ.get("ROBONIX_ATLAS_ENDPOINT", DEFAULT_ATLAS))
+    host = os.environ.get("ROBONIX_ROBOT_HOST", host)
+    if "ROBONIX_ROBOT_HOST" not in os.environ.get("ROBONIX_CLIENT_CLI_ENDPOINT_OVERRIDES", "").split(","):
+        host = str(saved.get("robotHost") or host)
+    return host.strip()
+
+
 def effective_gateway_url():
     try:
-        return gateway_url(_load_persisted_settings())
+        saved = _load_persisted_settings()
+        return gateway_url(saved, _effective_robot_host(saved))
     except (OSError, ValueError, yaml.YAMLError) as exc:
         log.warning("Could not load Gateway URL: %s", exc)
         return ""
@@ -305,12 +318,15 @@ def _load_persisted_settings() -> dict[str, Any]:
 def _save_persisted_settings(settings: dict[str, Any]) -> dict[str, Any]:
     selected = {key: settings[key] for key in PERSISTED_SETTING_KEYS if key in settings}
     ClientSettings.from_payload(selected)
-    if "gatewayUrl" not in selected:
-        saved = _load_persisted_settings()
-        if "gatewayUrl" in saved:
-            selected["gatewayUrl"] = saved["gatewayUrl"]
+    saved = _load_persisted_settings()
+    if "gatewayUrl" not in selected and "gatewayUrl" in saved:
+        selected["gatewayUrl"] = saved["gatewayUrl"]
     if "gatewayUrl" in selected:
-        selected["gatewayUrl"] = normalize_gateway_url(selected["gatewayUrl"])
+        url = normalize_gateway_url(selected["gatewayUrl"])
+        # The form shows the derived address; storing it would pin Client to this robot.
+        if url and url in {default_gateway_url(_effective_robot_host(item)) for item in (saved, selected)}:
+            url = ""
+        selected["gatewayUrl"] = url
     SETTINGS_PATH.parent.mkdir(parents=True, exist_ok=True)
     temporary = SETTINGS_PATH.with_suffix(f"{SETTINGS_PATH.suffix}.tmp")
     temporary.write_text(
@@ -421,6 +437,7 @@ async def get_settings() -> dict[str, Any]:
 async def put_settings(req: ClientSettingsRequest) -> dict[str, Any]:
     try:
         settings = _save_persisted_settings(req.settings)
+        settings["gatewayUrl"] = effective_gateway_url()
         return {"ok": True, "settings": settings, "path": str(SETTINGS_PATH)}
     except Exception as exc:
         return {"ok": False, "error": str(exc), "path": str(SETTINGS_PATH)}

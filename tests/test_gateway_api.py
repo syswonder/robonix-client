@@ -105,6 +105,29 @@ class GatewayApiTest(unittest.TestCase):
                 self._patch(client_app.app.state, "gateway_url", lambda: "https://other.test")
                 self.assertEqual(client.get("/api/gateway/v1/catalog").status_code, 502)
 
+    def test_gateway_address_follows_the_robot_host_until_one_is_set(self):
+        self._tmp_settings()
+        self._env(ROBONIX_CLIENT_REVERSE_AUDIO="0", ROBONIX_ROBOT_HOST="robot-a",
+                  ROBONIX_CLIENT_CLI_ENDPOINT_OVERRIDES="")
+        os.environ.pop("ROBONIX_CLIENT_GATEWAY_URL", None)
+
+        def save(**settings):
+            result = client.put("/api/settings", json={"settings": settings}).json()
+            self.assertTrue(result["ok"], result)
+            return result["settings"]["gatewayUrl"]
+
+        with TestClient(client_app.app) as client:
+            self.assertEqual(client.get("/api/defaults").json()["gatewayUrl"], "http://robot-a:7870")
+            # Saving the form with the derived address must not pin Client to robot-a.
+            self.assertEqual(save(robotHost="robot-b", gatewayUrl="http://robot-a:7870"), "http://robot-b:7870")
+            self.assertEqual(save(robotHost="robot-b", gatewayUrl="https://proxy.test"), "https://proxy.test")
+            self.assertEqual(save(robotHost="robot-c"), "https://proxy.test")
+            self.assertEqual(save(robotHost="robot-c", gatewayUrl=""), "http://robot-c:7870")
+            self._env(ROBONIX_CLIENT_CLI_ENDPOINT_OVERRIDES="ROBONIX_ROBOT_HOST")
+            self.assertEqual(client.get("/api/defaults").json()["gatewayUrl"], "http://robot-a:7870")
+            self._env(ROBONIX_CLIENT_GATEWAY_URL="")
+            self.assertEqual(client.get("/api/defaults").json()["gatewayUrl"], "")
+
     def test_gateway_token_requires_an_explicit_secure_endpoint(self):
         with tempfile.TemporaryDirectory() as directory:
             path = pathlib.Path(directory) / "gateway.token"

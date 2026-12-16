@@ -28,6 +28,9 @@ MediaOwner = Annotated[str, Path(pattern=r"^[A-Za-z0-9_.-]{1,127}$")]
 MediaName = Annotated[str, Path(pattern=r"^[A-Za-z0-9_.-]{1,127}$")]
 
 
+DEFAULT_GATEWAY_PORT = 7870
+
+
 def normalize_gateway_url(value: str) -> str:
     if not isinstance(value, str):
         raise ValueError("Gateway URL must be a string")
@@ -44,8 +47,16 @@ def normalize_gateway_url(value: str) -> str:
     return str(url).rstrip("/")
 
 
-def gateway_url(saved: dict) -> str:
-    return normalize_gateway_url(os.environ.get("ROBONIX_CLIENT_GATEWAY_URL", saved.get("gatewayUrl", "")))
+def default_gateway_url(robot_host: str) -> str:
+    return normalize_gateway_url(f"http://{robot_host}:{DEFAULT_GATEWAY_PORT}")
+
+
+def gateway_url(saved: dict, robot_host: str) -> str:
+    """Return the launch setting, the saved address, or the robot's default port."""
+    configured = os.environ.get("ROBONIX_CLIENT_GATEWAY_URL")
+    if configured is not None:
+        return normalize_gateway_url(configured)
+    return normalize_gateway_url(saved.get("gatewayUrl", "")) or default_gateway_url(robot_host)
 
 
 def gateway_credentials() -> tuple[httpx.URL | None, dict[str, str]]:

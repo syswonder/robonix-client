@@ -88,8 +88,8 @@ Explicit `--robot-host` and `--atlas-port` values override their saved settings
 for this launch without changing them. Omit either flag to use its saved value
 or, if none is saved, its default.
 
-Text, voice and Vitals use `--robot-host`; the Gateway workspaces also need
-`--gateway-url` or its saved setting.
+Studio, Perception and Control read from the Client Gateway on the same robot.
+Client connects to `http://ROBOT_IP:7870` unless another address is configured.
 
 ## Gateway views and Panel routes
 
@@ -101,17 +101,19 @@ HTTP Links. The address must be reachable from Gateway for proxy Links. Gateway
 proxies page resources and APIs, while Client serves those panels from dedicated
 root ports.
 
-Configure Gateway for Studio Links, Perception and Control:
+Set another Gateway address only when it uses a different host or port:
 
 ```bash
-robonix-client --robot-host ROBOT_IP --gateway-url http://127.0.0.1:7870
+robonix-client --robot-host ROBOT_IP --gateway-url http://GATEWAY_HOST:7870
 ```
 
 The Gateway URL can also be saved in Settings or supplied through
 `ROBONIX_CLIENT_GATEWAY_URL`. This flag/environment setting overrides the saved
-value. The address must be reachable from the Client backend; HTTP Panel and
-media URLs also need to be reachable from the browser. A remote browser cannot
-use the Client backend's loopback address to reach a direct Link.
+value, and an empty value (`--gateway-url ""`) turns Gateway off. Clear the field
+in Settings to go back to the robot's address. The address must be reachable from
+the Client backend; HTTP Panel and media URLs also need to be reachable from the
+browser. A remote browser cannot use the Client backend's loopback address to
+reach a direct Link.
 
 For a token-protected Gateway, set `ROBONIX_GATEWAY_TOKEN_FILE` to the path of
 the same token file used by Gateway. Set the endpoint explicitly through
