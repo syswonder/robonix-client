@@ -25,7 +25,16 @@ def main() -> int:
     parser.add_argument("--audio-server-port", type=int, default=0, help="Local audio device server WebSocket port")
     parser.add_argument("--audio-server-ui-host", default="", help="Local audio device server debug UI bind host")
     parser.add_argument("--reload", action="store_true", help="reload during local development")
+    parser.add_argument("--access-log", action="store_true", help="Enable per-request HTTP access logs")
+    parser.add_argument("--gateway-url", help="Client Gateway HTTP address for Studio and Perception")
     args = parser.parse_args()
+    if args.gateway_url is not None:
+        from .gateway_api import normalize_gateway_url
+
+        try:
+            os.environ["ROBONIX_CLIENT_GATEWAY_URL"] = normalize_gateway_url(args.gateway_url)
+        except ValueError as exc:
+            parser.error(str(exc))
 
     endpoint_overrides = []
     if args.robot_host is not None:
@@ -69,6 +78,10 @@ def main() -> int:
         "robonix_client.app:app",
         host=args.host,
         port=args.port,
+        # Uvicorn's SansIO backend can log an incomplete handshake after sending
+        # a valid ASGI WebSocket denial response. Use the working backend explicitly.
+        ws="websockets",
         reload=args.reload,
+        access_log=args.access_log,
     )
     return 0

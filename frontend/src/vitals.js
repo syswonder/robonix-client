@@ -1291,15 +1291,6 @@ class VitalsDashboard {
     byId("vitalsAlertsIcon")?.appendChild(icon(Bell, 15));
     byId("vitalsAlertsCloseIcon")?.appendChild(icon(X, 17));
     byId("vitalsWarningIcon")?.appendChild(icon(AlertTriangle, 24));
-    try {
-      this.viewport = new RobotViewport(byId("vitalsCanvas"), (componentId) => this.selectComponent(componentId));
-    } catch (error) {
-      const fallback = document.createElement("div");
-      fallback.className = "vitals-empty vitals-canvas-fallback";
-      fallback.textContent = t("3D renderer unavailable: {error}", { error });
-      byId("vitalsCanvas")?.appendChild(fallback);
-      this.sources.set("client", { state: "error", error: String(error) });
-    }
 
     byId("vitalsReconnect")?.addEventListener("click", () => this.connect(true));
     byId("vitalsAlertsOpen")?.addEventListener("click", () => this.openAlertPanel());
@@ -1339,8 +1330,22 @@ class VitalsDashboard {
     return { robotHost: host, atlasPort, atlasEndpoint: host ? `${host}:${atlasPort}` : "" };
   }
 
+  createViewport() {
+    try {
+      this.viewport = new RobotViewport(byId("vitalsCanvas"), (componentId) => this.selectComponent(componentId));
+    } catch (error) {
+      const fallback = document.createElement("div");
+      fallback.className = "vitals-empty vitals-canvas-fallback";
+      fallback.textContent = t("3D renderer unavailable: {error}", { error });
+      byId("vitalsCanvas")?.appendChild(fallback);
+      this.sources.set("client", { state: "error", error: String(error) });
+    }
+
+  }
+
   setActive(active) {
     this.active = Boolean(active);
+    if (this.active && !this.viewport) this.createViewport();
     this.viewport?.setActive(this.active && !document.hidden);
     if (!this.active) return;
     this.everActivated = true;

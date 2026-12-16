@@ -242,7 +242,7 @@ class AudioReverseBridgeReplaceTest(unittest.IsolatedAsyncioTestCase):
 
 class ConnectReverseAudioTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
-        from robonix_client import app as app_module
+        from robonix_client import audio_api as app_module
 
         # These tests replace module-level bridge state; put it back afterwards.
         saved = (app_module._reverse_audio, app_module._reverse_provider)
@@ -255,7 +255,7 @@ class ConnectReverseAudioTest(unittest.IsolatedAsyncioTestCase):
         app_module._reverse_provider = ""
 
     async def test_busy_without_take_over_raises(self) -> None:
-        from robonix_client import app as app_module
+        from robonix_client import audio_api as app_module
 
         bridge_info = {"endpoint": "ws://robot:60002/client", "connected": True}
 
@@ -270,7 +270,7 @@ class ConnectReverseAudioTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ctx.exception.provider_id, "provider-a")
 
     async def test_busy_without_take_over_stops_a_retrying_relay(self) -> None:
-        from robonix_client import app as app_module
+        from robonix_client import audio_api as app_module
 
         bridge_info = {"endpoint": "ws://robot:60002/client", "connected": True}
 
@@ -298,7 +298,7 @@ class ConnectReverseAudioTest(unittest.IsolatedAsyncioTestCase):
         fake_bridge.disconnect.assert_called_once_with()
 
     async def test_busy_with_take_over_connects(self) -> None:
-        from robonix_client import app as app_module
+        from robonix_client import audio_api as app_module
 
         bridge_info = {"endpoint": "ws://robot:60002/client", "connected": True}
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import grpc
+from contextlib import aclosing
 from fastapi import (
     APIRouter,
     HTTPException,
@@ -10,6 +11,7 @@ from fastapi import (
 )
 from pydantic import BaseModel
 
+from .websocket_stream import relay_events
 from .transport import ClientSettings
 from .urdf_assets import urdf_asset_store
 from .vitals_alerts import (
@@ -17,13 +19,23 @@ from .vitals_alerts import (
     VitalsAlertTracker,
     vitals_alert_store,
 )
-from .vitals_transport import stream_vitals_events
+from .vitals_transport import load_joint_limits, stream_vitals_events
 
 router = APIRouter()
 
 
 class ResolveAlertRequest(BaseModel):
     operator: str = "operator"
+
+
+@router.get("/api/vitals/joint-limits")
+async def joint_limits(atlasEndpoint: str = "") -> dict:
+    """URDF joint limits, so pages other than Vitals can draw bounded joint bars."""
+    settings = ClientSettings.from_payload({"atlasEndpoint": atlasEndpoint})
+    try:
+        return {"limits": await load_joint_limits(settings)}
+    except (grpc.aio.AioRpcError, RuntimeError) as exc:
+        raise HTTPException(status_code=502, detail="Joint limits unavailable") from exc
 
 
 @router.get("/api/vitals/urdf-assets/{resource_set_id}/{asset_path:path}")
@@ -92,13 +104,17 @@ async def vitals_ws(ws: WebSocket) -> None:
             {"type": "alerts", "data": vitals_alert_store.payload()}
         )
         alert_tracker = VitalsAlertTracker(vitals_alert_store)
-        async for event in stream_vitals_events(
-            settings, refresh_model=payload.get("refreshModel") is True
-        ):
-            await ws.send_json(event)
-            alert_event = alert_tracker.observe(event)
-            if alert_event is not None:
-                await ws.send_json(alert_event)
+        async def events():
+            async with aclosing(stream_vitals_events(
+                settings, refresh_model=payload.get("refreshModel") is True
+            )) as stream:
+                async for event in stream:
+                    yield event
+                    alert_event = alert_tracker.observe(event)
+                    if alert_event is not None:
+                        yield alert_event
+
+        await relay_events(ws, events())
     except WebSocketDisconnect:
         return
     except grpc.aio.AioRpcError as exc:

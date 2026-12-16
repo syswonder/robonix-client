@@ -7,14 +7,14 @@ async function prepare(page) {
     return route.fulfill({json:body});
   });
   await page.goto('/#dashboard');
-  await page.waitForFunction(() => typeof renderGoalPanel === 'function' && state.activePage === 'dashboard');
+  await page.waitForFunction(() => typeof renderGoalPanel === 'function' && state.activePage === 'chat');
   await openDisplayPanel(page);
 }
 
 // Tasks, RTDL and Executor live in the Display Panel, which starts closed on
 // every load.
 async function openDisplayPanel(page, view) {
-  const panel = page.locator('#dashboardSidebar');
+  const panel = page.locator('#chatSidebar');
   if (!/\bopen\b/.test(await panel.getAttribute('class') || '')) await page.locator('#toggleInspector').click();
   await expect(panel).toHaveClass(/\bopen\b/);
   if (view) await page.locator(`[data-sidebar-view="${view}"]`).click();
@@ -114,7 +114,7 @@ test('active-task controls stay inside the composer when the display panel is op
       const bounds = await page.evaluate(() => {
         const box = (selector) => document.querySelector(selector).getBoundingClientRect();
         const composer = box('#composer');
-        const panel = box('#dashboardSidebar');
+        const panel = box('#chatSidebar');
         const buttons = ['.voice-inline', '#stopButton', '#sendButton'].map(box);
         const mobile = matchMedia('(max-width: 860px)').matches;
         return {
@@ -223,7 +223,7 @@ test('clear sessions is reachable in a short phone drawer', async ({page}) => {
 test('settings sections show headings and keep the sidebar selection', async ({page}) => {
   await page.route('**/api/**', route => route.fulfill({json: {available: false}}));
   await page.goto('/#dashboard');
-  await expect(page.locator('.workspace')).toHaveAttribute('data-active-page', 'dashboard');
+  await expect(page.locator('.workspace')).toHaveAttribute('data-active-page', 'chat');
   await page.evaluate(() => window.RobonixI18N.setLang('zh'));
   const trigger = page.locator('#settingsTriggerBtn');
   const openNavigation = async () => {
@@ -297,7 +297,7 @@ test('session list collapses, remembers state, and session dialogs are custom', 
   await expect(page.locator('#sessionDialogDescription')).toHaveText('确定要清空所有会话记录吗？此操作无法撤销。');
   await page.keyboard.press('Escape');
   await expect(page.locator('#sessionDialog')).toBeHidden();
-  await expect(page.locator('#dashboardSidebar')).toHaveClass(/open/);
+  await expect(page.locator('#chatSidebar')).toHaveClass(/open/);
   await expect(actions).toBeFocused();
   await actions.click();
   await page.locator('#clearHistory').click();
@@ -309,7 +309,7 @@ test('session list collapses, remembers state, and session dialogs are custom', 
 test('executor updates keep panel and tree positions stable', async ({page}) => {
   await prepare(page);
   await page.waitForFunction(() => {
-    const sidebar = document.querySelector('#dashboardSidebar');
+    const sidebar = document.querySelector('#chatSidebar');
     const width = sidebar.getBoundingClientRect().width;
     const previous = Number(sidebar.dataset.testStableWidth || 0);
     sidebar.dataset.testStableWidth = String(width);

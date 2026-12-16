@@ -1,0 +1,49 @@
+name: Gateway integration
+on:
+  workflow_dispatch:
+    inputs:
+      core_ref:
+        description: Robonix revision containing the matching Gateway changes
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  gateway:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: robonix-client
+      - uses: actions/checkout@v4
+        with:
+          repository: syswonder/robonix
+          ref: ${{ inputs.core_ref }}
+          path: robonix
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install separate environments
+        run: |
+          python -m venv robonix-client/.venv
+          robonix-client/.venv/bin/pip install -e ./robonix-client
+          python -m venv gateway-venv
+          gateway-venv/bin/pip install -e ./robonix/pylib/robonix-api -e ./robonix/services/client_gateway pytest
+      - name: Install browser
+        working-directory: robonix-client/frontend
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Run cross-process acceptance
+        working-directory: robonix-client/frontend
+        env:
+          ROBONIX_GATEWAY_TEST_PYTHON: ${{ github.workspace }}/gateway-venv/bin/python
+        run: npm run test:integration
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: gateway-integration-results
+          path: robonix-client/frontend/integration-results

@@ -1,3 +1,4 @@
+from channel_helpers import endpoint_mock
 import unittest
 from contextlib import asynccontextmanager
 from unittest import mock
@@ -95,7 +96,7 @@ class TtsStreamTest(unittest.IsolatedAsyncioTestCase):
             return contract_id
 
         with mock.patch.object(transport, "stream_channel", stream_channel), \
-                mock.patch.object(transport, "discover_endpoint", discover):
+                mock.patch.object(transport, "capability_endpoint", endpoint_mock(discover)):
             result = await transport.play_tts_test(transport.ClientSettings(), "hi")
 
         self.assertEqual(result["bytes"], 8)
