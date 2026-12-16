@@ -53,7 +53,7 @@ install a pre-built PyAudio wheel (which includes PortAudio) from
 
 ```powershell
 # Pick the wheel matching your Python version, e.g. cp312 for 3.12:
-pip install https://github.com/elibroftw/pyaudio_portaudio/releases/download/0.2.15/pyaudio-0.2.15-cp312-cp312-win_amd64.whl
+pip install https://github.com/elibroftw/pyaudio_portaudio/releases/download/v0.2.15/pyaudio-0.2.15-cp312-cp312-win_amd64.whl
 pip install -e ".[audio]"
 ```
 
