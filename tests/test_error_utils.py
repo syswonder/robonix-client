@@ -30,6 +30,20 @@ class ErrorUtilsTest(unittest.TestCase):
             self.assertLess(len(out["detail"]), 256)
             self.assertNotIn("retryable", out)
 
+    def test_incomplete_model_reply(self):
+        for code, detail in (
+            (grpc.StatusCode.INTERNAL, "Pilot: truncated JSON response (after 2 retries)"),
+            (grpc.StatusCode.INTERNAL, "VLM stream chunk error: private connection details"),
+            (grpc.StatusCode.UNAVAILABLE, "VLM response incomplete"),
+        ):
+            with self.subTest(detail=detail):
+                out = classify_exception(_FakeRpcError(code, detail))
+                self.assertEqual(out["category"], "vlm_incomplete")
+                self.assertEqual(out["code"], code.name)
+                self.assertEqual(out["summary"], "The model's reply was cut off")
+                self.assertEqual(out["detail"], f"gRPC {code.name}: The model's reply was cut off")
+                self.assertNotIn("private", str(out))
+
     def test_vlm_timeout_classification(self):
         err = _FakeRpcError(
             grpc.StatusCode.DEADLINE_EXCEEDED,

@@ -572,6 +572,7 @@
     "WebSocket stream connection error": "WebSocket 数据流连接出错",
     "Task stream disconnected. Execution outcome unknown.": "任务连接意外断开，执行结果未知。",
     "Connection to Robonix voice stream closed unexpectedly": "与 Robonix 语音数据流的连接意外断开",
+    "The model's reply was cut off": "大模型回复不完整，任务已中断",
     "VLM request timed out ({seconds}s)": "大模型请求超时（{seconds} 秒未响应）",
     "VLM request timed out before responding": "大模型请求超时未响应",
     "VLM stream stalled and timed out": "大模型流式响应中途卡住并超时",

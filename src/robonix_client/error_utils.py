@@ -48,6 +48,14 @@ def classify_error_detail(detail: str, *, code: str = "") -> dict[str, Any]:
     http_match = _HTTP_STATUS_RE.search(clean)
     if http_match:
         lowered = lowered[:http_match.end()]
+    if any(marker in lowered for marker in (
+        "truncated json response", "vlm stream chunk error", "vlm response incomplete",
+    )):
+        return _result(
+            category="vlm_incomplete",
+            summary="The model's reply was cut off",
+            code=upper_code,
+        )
     if "no response within" in lowered:
         match = _SECONDS_RE.search(clean)
         if match and len(match.group(1)) <= 12:

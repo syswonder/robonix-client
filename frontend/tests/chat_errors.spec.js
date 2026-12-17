@@ -59,6 +59,26 @@ test('structured chat error shows localized details without replay or stored dia
   expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain('Pilot SubmitTask');
 });
 
+test('cut-off model replies show a localized error', async ({ page }) => {
+  const summary = "The model's reply was cut off";
+  await page.routeWebSocket('**/ws/task', ws => {
+    ws.onMessage(() => {
+      ws.send(JSON.stringify({
+        type: 'error', category: 'vlm_incomplete', code: 'UNAVAILABLE', error: summary, summary,
+      }));
+      ws.close();
+    });
+  });
+  await prepareChat(page);
+  await page.evaluate(() => window.RobonixI18N.setLang('zh'));
+  await page.fill('#taskInput', '检查机器人状态');
+  await page.click('#sendButton');
+  const message = page.locator('.message.error .error-summary');
+  await expect(message).toHaveText('大模型回复不完整，任务已中断');
+  await page.evaluate(() => window.RobonixI18N.setLang('en'));
+  await expect(message).toHaveText(summary);
+});
+
 test('node_state error, task_state statusReason, and failed session status surface details', async ({ page }) => {
   await prepareChat(page);
   await page.evaluate(() => {
