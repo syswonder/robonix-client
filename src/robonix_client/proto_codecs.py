@@ -14,6 +14,8 @@ if str(PROTO_DIR) not in sys.path:
 import liaison_pb2  # type: ignore  # noqa: E402
 import pilot_pb2  # type: ignore  # noqa: E402
 
+from .error_utils import classify_error_detail  # noqa: E402
+
 CONTRACT_LIAISON_SUBMIT = "robonix/system/liaison/submit"
 CONTRACT_LIAISON_VOICE = "robonix/system/liaison/voice"
 CONTRACT_LIAISON_VOICE_FINISH = "robonix/system/liaison/voice/finish"
@@ -255,11 +257,17 @@ def pilot_event_to_dict(event: Any) -> dict[str, Any]:
         "finalText": event.final_text,
     }
     if event.HasField("status"):
-        data["status"] = {
+        status_message = event.status.message
+        status_state = int(event.status.state)
+        status_data: dict[str, Any] = {
             "sessionId": event.status.session_id,
-            "state": int(event.status.state),
-            "message": event.status.message,
+            "state": status_state,
+            "message": status_message,
         }
+        if status_state == 2 and status_message and status_message.strip().lower() != "interrupted":
+            info = classify_error_detail(status_message)
+            status_data.update(message=info["error"], errorInfo=info)
+        data["status"] = status_data
     if event.HasField("plan"):
         data["plan"] = plan_to_dict(event.plan)
     if event.HasField("batch_result"):
@@ -278,7 +286,7 @@ def pilot_event_to_dict(event: Any) -> dict[str, Any]:
 
 
 def task_summary_to_dict(task: Any) -> dict[str, Any]:
-    return {
+    data: dict[str, Any] = {
         "taskId": task.task_id,
         "goal": task.goal,
         "successCriterion": task.success_criterion,
@@ -287,6 +295,13 @@ def task_summary_to_dict(task: Any) -> dict[str, Any]:
         "messageIds": list(task.message_ids),
         "planIds": list(task.plan_ids),
     }
+    if task.status_reason and task.status.lower() in {"failed", "timeout", "canceled", "cancelled", "aborted"}:
+        info = classify_error_detail(task.status_reason)
+        data["statusReason"] = info["error"]
+        data["reasonKey"] = info["summary"]
+        if "summaryParams" in info:
+            data["reasonParams"] = info["summaryParams"]
+    return data
 
 
 def voice_event_to_dict(event: Any) -> dict[str, Any]:
@@ -313,6 +328,12 @@ def voice_event_to_dict(event: Any) -> dict[str, Any]:
         "statusMessage": event.status_message,
         "timestampMs": int(event.timestamp_ms),
     }
+    if data["kind"] == "tts_done" and "skipped" in event.status_message.lower():
+        data["statusMessage"] = "tts skipped"
+        data["errorInfo"] = classify_error_detail("tts error")
+    if event.error:
+        info = classify_error_detail(event.error)
+        data.update(error=info["error"], errorInfo=info)
     if event.HasField("pilot"):
         data["pilot"] = pilot_event_to_dict(event.pilot)
     return data

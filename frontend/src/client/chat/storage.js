@@ -1,4 +1,4 @@
-import { addStatusLine, addTimeline, autoGrowInput, renderMessages, renderTimeline } from "./messages.js";
+import { addStatusLine, addTimeline, autoGrowInput, clearTurnState, renderMessages, renderTimeline } from "./messages.js";
 import { renderPlan, treeViewStates } from "./rtdl.js";
 import { $, clear, formatConversationTime, maybe, t } from "../core/dom.js";
 import { activatePage } from "../core/router.js";
@@ -197,7 +197,13 @@ export function payloadWriteSettled(conversation) {
 }
 
 export function conversationForStorage(conversation, stripPayloads) {
-  const messages = (conversation.messages || []).map((message, messageIndex) => {
+  const messages = (conversation.messages || [])
+    .filter((message) => !message?.transient)
+    .map((message, messageIndex) => {
+    if (message?.role === "error") {
+      const { errorDetail, ...summary } = message;
+      return summary;
+    }
     if (!message?.attachments?.length) return message;
     const attachments = message.attachments.map((item, itemIndex) => {
       if (!item || typeof item !== "object") return item;
@@ -427,7 +433,7 @@ export function restoreLastSession(sessionId = "") {
   state.sessionId = conversation.id;
   state.sessionTitle = conversation.title || "";
   state.customTitle = Boolean(conversation.customTitle);
-  state.messages = (conversation.messages || []).map((item) => ({ ...item }));
+  state.messages = (conversation.messages || []).filter((item) => !item?.transient).map((item) => ({ ...item }));
   state.timeline = (conversation.timeline || []).map((item) => ({ ...item }));
   state.plan = conversation.plan || null;
   state.planRecords = conversation.planRecords || [];
@@ -444,6 +450,7 @@ export function restoreLastSession(sessionId = "") {
 
 
 export function forgetActiveTurn() {
+  clearTurnState();
   state.activeTurnId = "";
   state.activePilotSessionId = "";
   state.taskState = null;
@@ -498,7 +505,6 @@ export function newSession() {
   renderSessionChip();
   // Pilot keys conversation history by session id, so a fresh id is what
   // actually drops the old turns from the next prompt.
-  addStatusLine(t("New session started; the planner's history for this conversation is cleared."), "milestone", "New session started; the planner's history for this conversation is cleared.");
   addTimeline("status", t("new session {id}", { id: state.sessionId.slice(0, 8) }));
   renderMessages();
   renderTimeline();
@@ -948,7 +954,7 @@ export function openConversation(sessionId) {
   state.sessionTitle = conversation.title || "";
   state.customTitle = Boolean(conversation.customTitle);
   forgetActiveTurn();
-  state.messages = (conversation.messages || []).map((item) => ({ ...item }));
+  state.messages = (conversation.messages || []).filter((item) => !item?.transient).map((item) => ({ ...item }));
   state.timeline = (conversation.timeline || []).map((item) => ({ ...item }));
   state.plan = conversation.plan || null;
   state.planRecords = conversation.planRecords || [];

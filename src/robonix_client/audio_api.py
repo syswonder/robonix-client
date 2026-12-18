@@ -8,11 +8,11 @@ import time
 from contextlib import suppress
 from typing import Any
 
-import grpc
 from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
 
 from . import audio_server_control
+from .error_utils import classify_exception
 from .api_common import (
     ClientSettingsRequest,
     payload_expected_turn_id,
@@ -544,16 +544,10 @@ async def voice_ws(ws: WebSocket) -> None:
                     try:
                         result = await finish_voice_capture(settings)
                         await ws.send_json({"type": "finish_requested", **result})
-                    except grpc.aio.AioRpcError as exc:
-                        await ws.send_json(
-                            {
-                                "type": "finish_requested",
-                                "ok": False,
-                                "detail": f"gRPC {exc.code().name}: {exc.details()}",
-                            }
-                        )
                     except Exception as exc:
-                        await ws.send_json({"type": "finish_requested", "ok": False, "detail": str(exc)})
+                        await ws.send_json({
+                            "type": "finish_requested", "ok": False, **classify_exception(exc),
+                        })
 
         relay_task = asyncio.create_task(relay_voice())
         stop_task = asyncio.create_task(wait_for_stop())
@@ -579,10 +573,8 @@ async def voice_ws(ws: WebSocket) -> None:
         await ws.send_json({"type": "done"})
     except WebSocketDisconnect:
         return
-    except grpc.aio.AioRpcError as exc:
-        await send_error(ws, f"gRPC {exc.code().name}: {exc.details()}")
     except Exception as exc:
-        await send_error(ws, str(exc))
+        await send_error(ws, exc)
 
 
 @router.websocket("/ws/handsfree-events")
@@ -605,10 +597,8 @@ async def handsfree_events_ws(ws: WebSocket) -> None:
         await relay_events(ws, watch_handsfree_events(settings))
     except WebSocketDisconnect:
         return
-    except grpc.aio.AioRpcError as exc:
-        await send_error(ws, f"gRPC {exc.code().name}: {exc.details()}")
     except Exception as exc:
-        await send_error(ws, str(exc))
+        await send_error(ws, exc)
 
 
 def stop_reverse_bridge() -> None:

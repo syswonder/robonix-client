@@ -15,6 +15,8 @@ from starlette.websockets import WebSocketState
 from websockets.asyncio.client import connect as websocket_connect
 from websockets.exceptions import InvalidStatus, WebSocketException
 
+from .error_utils import classify_error_detail, classify_exception
+
 log = logging.getLogger(__name__)
 
 _HOP_BY_HOP_HEADERS = frozenset({
@@ -49,9 +51,14 @@ def payload_expected_turn_id(payload: dict[str, Any]) -> str:
     return str(payload.get("expectedTurnId") or "").strip()
 
 
-async def send_error(ws: WebSocket, message: str) -> None:
+async def send_error(ws: WebSocket, message: str | Exception) -> None:
+    payload = (
+        classify_exception(message)
+        if isinstance(message, Exception)
+        else classify_error_detail(message)
+    )
     try:
-        await ws.send_json({"type": "error", "error": message})
+        await ws.send_json({"type": "error", **payload})
     except (RuntimeError, WebSocketDisconnect):
         pass
 

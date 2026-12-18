@@ -1,4 +1,5 @@
-import { addMessage, addStatusLine, addTimeline, beginStream, endStream, handlePilotEvent, hasActiveTurn, wireStream } from "../chat/messages.js";
+import { addErrorMessage, addMessage, addStatusLine, addTimeline, beginStream, beginTurnProgress, endStream, handlePilotEvent, hasActiveTurn, settleTurnAfterStream, wireStream } from "../chat/messages.js";
+import { snapshotHasActiveTasks } from "../chat/rtdl.js";
 import { openSessionDialog } from "../chat/storage.js";
 import { $, clear, escapeHtml, maybe, routeOption, sanitizeId, setButtonLabel, setText, t } from "../core/dom.js";
 import { audioServerWsUrl, collectSettings, interactionSettings, persistSettings, saveSettings, wsUrl } from "../core/settings.js";
@@ -223,7 +224,7 @@ export function syncHandsfreeEventStream() {
   state.handsfreeSocket = socket;
   socket.onopen = () => {
     socket.send(JSON.stringify({ settings: collectSettings() }));
-    addStatusLine(t("Watching robot hands-free interaction."), "activity", "Watching robot hands-free interaction.");
+    addStatusLine(t("Watching robot hands-free interaction."), "activity", "Watching robot hands-free interaction.", null, { transient: true });
   };
   socket.onmessage = (message) => {
     const payload = JSON.parse(message.data);
@@ -269,7 +270,7 @@ export function finishVoiceCapture() {
     button.disabled = true;
     setButtonLabel(button, t("Stopping"));
   }
-  addStatusLine(t("Stopping recording; submitting what has been recognized so far."), "activity", "Stopping recording; submitting what has been recognized so far.");
+  addStatusLine(t("Stopping recording; submitting what has been recognized so far."), "activity", "Stopping recording; submitting what has been recognized so far.", null, { transient: true });
   const send = () => {
     if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "finish" }));
   };
@@ -283,6 +284,7 @@ export function startVoice() {
     return;
   }
   const wasBusy = hasActiveTurn();
+  if (!wasBusy) beginTurnProgress({ reset: true });
   state.voiceActive = true;
   state.turnReplied = false;
   state.lastTaskStatusKey = "";
@@ -290,7 +292,7 @@ export function startVoice() {
   document.querySelectorAll("[data-page-action='voice-start']").forEach((button) => button.classList.add("active"));
   if (maybe("voiceState")) $("voiceState").textContent = t("recording");
   syncVoiceControls();
-  addStatusLine(t("Listening for voice input."), "activity", "Listening for voice input.");
+  addStatusLine(t("Listening for voice input."), "activity", "Listening for voice input.", null, { transient: true });
   addTimeline("voice", wasBusy ? t("voice input for running task") : t("voice session requested"));
   const socket = new WebSocket(wsUrl("/ws/voice"));
   beginStream(socket);
@@ -304,6 +306,29 @@ export function startVoice() {
   }));
   wireStream(socket, () => {
     const ownsCapture = state.activeVoiceSocket === socket;
+    const lostMidTurn = !socket.robonixAborted
+      && !socket.robonixDone
+      && !socket.robonixTerminal
+      && !socket.robonixErrorSeen
+      && !socket.robonixBridgeBusy
+      && !state.stopInFlight
+      && (
+        socket.robonixPartial
+        || !state.turnReplied
+        || (ownsCapture && state.voiceRecording)
+        || Boolean(state.activeTurnId)
+        || snapshotHasActiveTasks(state.taskState)
+      );
+    if (lostMidTurn) {
+      socket.robonixErrorSeen = true;
+      socket.robonixDisconnected = true;
+      socket.robonixErrorText = t("Connection to Robonix voice stream closed unexpectedly");
+      addErrorMessage({
+        summary: "Connection to Robonix voice stream closed unexpectedly",
+        category: "service_unavailable",
+      });
+      addTimeline("error", t("Connection to Robonix voice stream closed unexpectedly"));
+    }
     if (ownsCapture) {
       state.activeVoiceSocket = null;
       state.voiceActive = false;
@@ -312,7 +337,10 @@ export function startVoice() {
       // flag has to be cleared here too or the control outlives the session.
       state.voiceRecording = false;
     }
-    endStream(socket);
+    if (!socket.robonixAborted) {
+      endStream(socket);
+      settleTurnAfterStream(socket);
+    }
     if (ownsCapture) finishVoiceCaptureUi();
     syncVoiceControls();
   }, socket);
@@ -332,7 +360,8 @@ export function handleVoiceEvent(event, sourceSocket = null) {
   if (event.kind === "asr_final") {
     const mode = sourceSocket?.robonixVoiceMode || "voice";
     // The recognized utterance opens a new turn: its activity run starts
-    // unfolded again.
+    // unfolded again and non-steer voice turns get fresh turn-progress metrics.
+    beginTurnProgress({ reset: !hasActiveTurn() });
     state.turnReplied = false;
     state.lastTaskStatusKey = "";
     addMessage("user", event.text, mode);
@@ -344,21 +373,27 @@ export function handleVoiceEvent(event, sourceSocket = null) {
       syncVoiceControls();
     }
   } else if (event.kind === "pilot" && event.pilot) {
-    handlePilotEvent(event.pilot);
+    handlePilotEvent(event.pilot, { source: "voice" });
   } else if (event.kind === "tts_started") {
     setTtsAura(true);
     const ttsKey = label || "TTS playback started";
-    addStatusLine(t(ttsKey), "activity", ttsKey);
+    addStatusLine(t(ttsKey), "activity", ttsKey, null, { transient: true });
     addTimeline("voice", label || t("TTS playback started"));
   } else if (event.kind === "tts_done") {
     setTtsAura(false);
     const skipped = String(label || "").toLowerCase().includes("skipped");
-    const ttsKey = label || "TTS playback done";
-    if (skipped) addMessage("error", t(ttsKey));
-    else addStatusLine(t(ttsKey), "activity", ttsKey);
-    addTimeline(skipped ? "error" : "voice", label || t("TTS playback done"));
+    const ttsKey = skipped ? "Speech synthesis (TTS) failed" : label || "TTS playback done";
+    if (skipped) addErrorMessage(event.errorInfo || { summary: ttsKey, category: "voice" });
+    else addStatusLine(t(ttsKey), "activity", ttsKey, null, { transient: true });
+    addTimeline(skipped ? "error" : "voice", t(ttsKey));
   } else if (event.kind === "error") {
-    addMessage("error", event.error || t("voice error"));
+    const info = event.errorInfo || {
+      summary: event.error || "voice error",
+      detail: event.error || "",
+      category: "voice",
+    };
+    addErrorMessage(info);
+    addTimeline("error", info.summary ? t(info.summary, info.summaryParams || undefined) : (event.error || t("voice error")));
   } else {
     addTimeline("voice", label);
   }
