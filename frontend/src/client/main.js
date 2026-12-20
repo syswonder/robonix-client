@@ -269,8 +269,15 @@ function bindEvents() {
   maybe("enrollVoice")?.addEventListener("click", enrollVoice);
   maybe("testMicrophone")?.addEventListener("click", testMicrophone);
   maybe("testSpeaker")?.addEventListener("click", testSpeaker);
+  const newChat = $("navChatBtn");
+  newChat.addEventListener("click", (event) => {
+    if (event.detail <= 1) newSession();
+  });
+  newChat.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && event.repeat) event.preventDefault();
+  });
   document.querySelectorAll("[data-page]").forEach((button) => {
-    button.addEventListener("click", () => activatePage(button.dataset.page));
+    if (button !== newChat) button.addEventListener("click", () => activatePage(button.dataset.page));
   });
   document.querySelectorAll("[data-page-link]").forEach((button) => {
     button.addEventListener("click", () => activatePage(button.dataset.pageLink));
@@ -322,6 +329,7 @@ function bindEvents() {
   }
 
   // Mobile Sidebar Drawer Management
+  const desktopLayout = window.matchMedia("(min-width: 861px)");
   const navRail = document.querySelector(".nav-rail");
   const sidebarBackdrop = maybe("sidebarBackdrop");
   const mobileNavToggle = maybe("mobileNavToggle");
@@ -330,6 +338,10 @@ function bindEvents() {
   function setMobileSidebar(open) {
     if (!navRail) return;
     const shouldOpen = open ?? !navRail.classList.contains("open");
+    if (!shouldOpen && !desktopLayout.matches && navRail.contains(document.activeElement)) {
+      mobileNavToggle?.focus();
+    }
+    navRail.inert = !desktopLayout.matches && !shouldOpen;
     navRail.classList.toggle("open", shouldOpen);
     sidebarBackdrop?.classList.toggle("active", shouldOpen);
     mobileNavToggle?.classList.toggle("active", shouldOpen);
@@ -345,7 +357,7 @@ function bindEvents() {
 
   navRail?.addEventListener("click", (event) => {
     const navItem = event.target.closest("[data-page], .history-open");
-    if (navItem && window.innerWidth <= 860) {
+    if (navItem && !desktopLayout.matches) {
       setMobileSidebar(false);
     }
   });
@@ -357,8 +369,6 @@ function bindEvents() {
   // The icon rail is a desktop layout. Its rules outrank the mobile drawer's,
   // so below the breakpoint the classes are dropped while the saved
   // preference is kept for when the window widens again.
-  const desktopLayout = window.matchMedia("(min-width: 861px)");
-
   function savedSidebarCollapsed() {
     try {
       return localStorage.getItem("robonix.sidebar_collapsed") === "true";
@@ -391,8 +401,10 @@ function bindEvents() {
     window.dispatchEvent(new Event("resize"));
   }
 
+  setMobileSidebar(false);
   if (savedSidebarCollapsed()) setSidebarCollapsed(true, { persist: false });
   desktopLayout.addEventListener("change", () => {
+    setMobileSidebar(false);
     setSidebarCollapsed(savedSidebarCollapsed(), { persist: false });
   });
 

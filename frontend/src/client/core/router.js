@@ -116,7 +116,7 @@ export function activatePage(rawName) {
   document.querySelectorAll("[data-page]").forEach((button) => {
     const current = button.dataset.page === name;
     button.classList.toggle("active", current);
-    if (current) button.setAttribute("aria-current", "page");
+    if (current && button.id !== "navChatBtn") button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
   });
   maybe("settingsTriggerBtn")?.classList.toggle("current-section", name === "audio" || name === "settings");

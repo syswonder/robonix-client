@@ -47,13 +47,14 @@
 
           <!-- All navigation placed ABOVE recent chats, consistent with n8n -->
           <nav class="nav-list sidebar-primary-nav" aria-label="Workspace" data-i18n-aria-label="Workspace">
-          <button class="nav-item active" type="button" data-page="chat" id="navChatBtn" title="Chat"
-            data-i18n-title="Chat">
+          <button class="nav-item active" type="button" data-page="chat" id="navChatBtn" title="New chat"
+            aria-label="New chat" data-i18n-title="New chat" data-i18n-aria-label="New chat">
             <svg class="nav-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-              stroke-width="2">
+              stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+              <path d="M12 8v6M9 11h6" />
             </svg>
-              <span data-i18n="Chat">Chat</span>
+              <span data-i18n="New chat">New chat</span>
             </button>
             <button class="nav-item" type="button" data-page="cockpit" title="Perception & Control" data-i18n-title="Perception & Control">
             <svg class="nav-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
