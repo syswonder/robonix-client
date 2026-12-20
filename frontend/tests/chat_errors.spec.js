@@ -14,6 +14,89 @@ async function prepareChat(page) {
   await page.waitForFunction(() => typeof handlePilotEvent === 'function' && state.activePage === 'chat');
 }
 
+async function openSidebar(page) {
+  const toggle = page.locator('#mobileNavToggle');
+  if (await toggle.isVisible()) await toggle.click();
+}
+
+test('sidebar new chat is translated before settings load', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('robonix.lang', 'zh'));
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  await page.route('**/api/defaults', async route => {
+    await pending;
+    await route.fulfill({ json: {} });
+  });
+  try {
+    await page.goto('/#settings', { waitUntil: 'domcontentloaded' });
+    const nav = page.locator('#navChatBtn');
+    await expect(nav).toHaveText('新对话');
+    await expect(nav).toHaveAttribute('title', '新对话');
+    await expect(nav).toHaveAttribute('aria-label', '新对话');
+  } finally {
+    release();
+  }
+});
+
+test('sidebar new chat starts one session from settings and preserves the previous chat', async ({ page }) => {
+  await prepareChat(page);
+  const nav = page.locator('#navChatBtn');
+  const original = await page.evaluate(() => {
+    window.RobonixI18N.setLang('zh');
+    state.messages = [{ id: 'm1', role: 'user', text: 'Original task' }];
+    renderMessages();
+    activatePage('settings');
+    return state.sessionId;
+  });
+  await openSidebar(page);
+  await expect(nav).toHaveAccessibleName('新对话');
+  await page.evaluate(() => window.RobonixI18N.setLang('en'));
+  await expect(nav).toHaveAccessibleName('New chat');
+  const toggle = page.locator('#mobileNavToggle');
+  if (await toggle.isVisible()) {
+    await nav.click();
+    await expect(toggle).toBeFocused();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.locator('.nav-rail')).toHaveJSProperty('inert', true);
+  } else {
+    await nav.evaluate(button => {
+      button.addEventListener('click', () => { window.firstSession = state.sessionId; }, { once: true });
+    });
+    await nav.dblclick();
+    expect(await page.evaluate(() => state.sessionId === window.firstSession)).toBe(true);
+  }
+  await expect(page.locator('.empty-chat-hero')).toBeVisible();
+  expect(await page.evaluate(() => state.sessionId)).not.toBe(original);
+  await expect(page.locator('#newSessionAction')).toBeVisible();
+  await openSidebar(page);
+  await expect(nav).toHaveText('New chat');
+  await page.locator('.history-open').filter({ hasText: 'Original task' }).click();
+  await expect(page.locator('.message.user')).toContainText('Original task');
+  expect(await page.evaluate(() => state.sessionId)).toBe(original);
+});
+
+test('sidebar new chat exposes a running task and the active history entry reopens it', async ({ page }) => {
+  await prepareChat(page);
+  const original = await page.evaluate(() => {
+    window.RobonixI18N.setLang('en');
+    state.messages = [{ id: 'm1', role: 'user', text: 'Running task' }];
+    persistCurrentConversation();
+    renderMessages();
+    setBusy(true);
+    activatePage('settings');
+    return state.sessionId;
+  });
+  await openSidebar(page);
+  await page.locator('#navChatBtn').click();
+  await expect(page.getByText('Abort the running task before starting a new session.')).toBeVisible();
+  expect(await page.evaluate(() => state.sessionId)).toBe(original);
+  await page.evaluate(() => activatePage('settings'));
+  await openSidebar(page);
+  await page.locator('.history-item.active .history-open').click();
+  await expect(page.locator('.message.user')).toContainText('Running task');
+  expect(await page.evaluate(() => state.sessionId)).toBe(original);
+});
+
 test('structured chat error shows localized details without replay or stored diagnostics', async ({ page }) => {
   let wsAttempts = 0;
   await page.routeWebSocket('**/ws/task', ws => {

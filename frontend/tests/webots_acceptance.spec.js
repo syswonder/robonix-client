@@ -53,5 +53,5 @@ test("real capture, cold depth, bounded translation/rotation and stopping", asyn
   const resultPath = testInfo.outputPath("motion-results.json");
   require("node:fs").writeFileSync(resultPath, JSON.stringify(results, null, 2));
   await testInfo.attach("motion-results", { path: resultPath, contentType: "application/json" });
-  await page.getByRole("button", { name: "Chat", exact: true }).click();
+  await page.locator("#navChatBtn").click();
 });

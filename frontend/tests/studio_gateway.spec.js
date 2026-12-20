@@ -222,7 +222,7 @@ test("Studio receives and decodes live H264 frames through Gateway WHEP", async 
   const deleted = page.waitForResponse(response => response.request().method() === "DELETE"
     && response.url().includes("/api/gateway/v1/media/"));
   if (page.viewportSize().width <= 1100) await page.locator("#mobileNavToggle").click();
-  await page.getByRole("button", { name: "Chat", exact: true }).click();
+  await page.locator("#navChatBtn").click();
   const cleanup = await deleted;
   expect([200, 204]).toContain(cleanup.status());
   await expect(video).toHaveCount(0);

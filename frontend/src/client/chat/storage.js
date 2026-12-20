@@ -485,6 +485,7 @@ export function notifySessionEnd() {
 
 export function newSession() {
   if (state.busy) {
+    if (state.activePage !== "chat") activatePage("chat");
     addStatusLine(t("Abort the running task before starting a new session."), "milestone", "Abort the running task before starting a new session.");
     return;
   }
@@ -937,7 +938,10 @@ export function performClearHistory() {
 }
 
 export function openConversation(sessionId) {
-  if (sessionId === state.sessionId) return;
+  if (sessionId === state.sessionId) {
+    if (state.activePage !== "chat") activatePage("chat");
+    return;
+  }
   // A running turn streams its events into whatever conversation is on
   // screen, so switching mid-flight would file another session's replies
   // here. Refuse, but say why -- returning silently reads as a dead list.
