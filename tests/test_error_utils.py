@@ -30,6 +30,39 @@ class ErrorUtilsTest(unittest.TestCase):
             self.assertLess(len(out["detail"]), 256)
             self.assertNotIn("retryable", out)
 
+    def test_failed_precondition_preserves_dispatch_warning_without_raw_output(self):
+        for reason, category in (
+            ("The model returned an invalid plan", "rtdl"),
+            ("The model connection dropped", "vlm_incomplete"),
+            ("The model stopped responding", "vlm_incomplete"),
+            ("The model reply was interrupted", "vlm_incomplete"),
+            ("The model stream ended without a reply", "vlm_incomplete"),
+        ):
+            for state, warning in (
+                ("The plan ended. Completed actions were not undone.", "Completed actions were not undone"),
+                ("", "Actions may still be running"),
+                ("Cancellation is unconfirmed. Actions may still be running.", "Actions may still be running"),
+            ):
+                with self.subTest(reason=reason, state=state):
+                    detail = f"{reason} after dispatch. {state} Check execution results before asking to continue. PRIVATE_MARK"
+                    rpc = _FakeRpcError(grpc.StatusCode.FAILED_PRECONDITION, detail)
+                    for out in (classify_exception(rpc), classify_error_detail(detail)):
+                        self.assertEqual(out["category"], category)
+                        self.assertIn(warning, out["summary"])
+                        self.assertNotIn("PRIVATE_MARK", str(out))
+
+    def test_failed_precondition_only_reports_actual_turn_conflicts(self):
+        for detail, category in (
+            ("steer expected turn 1, but active turn is 2", "conflict"),
+            ("no active turn or running plan exists for this session", "precondition"),
+            ("unmet prerequisite PRIVATE_MARK", "precondition"),
+        ):
+            with self.subTest(detail=detail):
+                out = classify_exception(_FakeRpcError(grpc.StatusCode.FAILED_PRECONDITION, detail))
+                self.assertEqual(out["category"], category)
+                self.assertEqual(out["code"], "FAILED_PRECONDITION")
+                self.assertNotIn("PRIVATE_MARK", str(out))
+
     def test_incomplete_model_reply(self):
         for code, detail in (
             (grpc.StatusCode.INTERNAL, "Pilot: truncated JSON response (after 2 retries)"),
