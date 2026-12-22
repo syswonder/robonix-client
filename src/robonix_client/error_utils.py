@@ -121,6 +121,33 @@ def classify_error_detail(detail: str, *, code: str = "") -> dict[str, Any]:
             code=upper_code,
         )
 
+    # Pilot can reject a plan or lose the stream after actions have started.
+    # Keep the execution warning even for task history without a gRPC code.
+    invalid = "invalid plan after dispatch." in lowered
+    if invalid or any(reason in lowered for reason in (
+        "model stopped responding after dispatch.",
+        "model stream ended without a reply after dispatch.",
+        "model reply was interrupted after dispatch.",
+        "model connection dropped after dispatch.",
+    )):
+        if "the plan ended. completed actions were not undone." in lowered:
+            summary = (
+                "Invalid plan after dispatch. Completed actions were not undone. Check before retrying."
+                if invalid
+                else "Model reply interrupted after dispatch. Completed actions were not undone. Check before retrying."
+            )
+        else:
+            summary = (
+                "Invalid plan after dispatch. Actions may still be running. Check before retrying."
+                if invalid
+                else "Model reply interrupted after dispatch. Actions may still be running. Check before retrying."
+            )
+        return _result(
+            category="rtdl" if invalid else "vlm_incomplete",
+            summary=summary,
+            code=upper_code,
+        )
+
     if "tool_calls in rtdl mode" in lowered:
         return _result(
             category="rtdl",
@@ -184,10 +211,17 @@ def classify_error_detail(detail: str, *, code: str = "") -> dict[str, Any]:
             code=upper_code,
         )
 
-    if upper_code == "FAILED_PRECONDITION" or "active turn" in lowered:
+    if re.search(r"\bactive turn\b", lowered) and "no active turn" not in lowered:
         return _result(
             category="conflict",
             summary="Session state conflict with an active turn",
+            code=upper_code,
+        )
+
+    if upper_code == "FAILED_PRECONDITION":
+        return _result(
+            category="precondition",
+            summary="The operation's prerequisites are not met",
             code=upper_code,
         )
 
