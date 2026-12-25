@@ -253,7 +253,7 @@
   min-height: 0;
   border: 1px solid var(--line);
   border-radius: 12px;
-  background: linear-gradient(180deg, var(--panel), var(--bg-2));
+  background: var(--panel);
   box-shadow: 0 4px 24px rgba(0, 0, 0, 0.28), 0 1px 0 rgba(255, 255, 255, 0.04) inset;
 }
 
@@ -626,13 +626,13 @@ h2 {
   width: 22px;
   height: 22px;
   border-radius: 50%;
-  background: var(--accent-gradient);
+  background: var(--accent-solid);
   display: flex;
   align-items: center;
   justify-content: center;
   color: #fff;
   flex-shrink: 0;
-  box-shadow: 0 2px 10px color-mix(in srgb, var(--accent-indigo) 40%, transparent);
+  box-shadow: 0 1px 6px rgba(125, 94, 227, 0.28);
   transition: box-shadow 0.25s ease;
 }
 
@@ -729,7 +729,7 @@ h2 {
   border-radius: 5px;
   background: rgba(255, 255, 255, 0.08);
   border: 1px solid rgba(255, 255, 255, 0.06);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--mono);
   font-size: 12px;
   color: var(--accent-rose);
 }
@@ -753,7 +753,7 @@ h2 {
 }
 
 .code-lang {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--mono);
   font-size: 11px;
   color: var(--muted);
   text-transform: uppercase;
@@ -792,7 +792,7 @@ h2 {
 }
 
 .code-snippet pre code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--mono);
   font-size: 12px;
   line-height: 1.55;
   color: #e2e8f0;
@@ -844,14 +844,7 @@ h2 {
 }
 
 .empty-chat-hero::before {
-  content: "";
-  position: absolute;
-  width: 240px;
-  height: 240px;
-  border-radius: 50%;
-  background: radial-gradient(circle, color-mix(in srgb, var(--accent) 16%, transparent) 0%, transparent 70%);
-  pointer-events: none;
-  z-index: 0;
+  display: none;
 }
 
 .empty-chat-avatar,
@@ -864,12 +857,12 @@ h2 {
   width: 54px;
   height: 54px;
   border-radius: 50%;
-  background: var(--accent-gradient);
+  background: var(--accent-solid);
   display: flex;
   align-items: center;
   justify-content: center;
   color: #fff;
-  box-shadow: 0 8px 28px color-mix(in srgb, var(--accent-indigo) 38%, transparent), 0 0 0 6px color-mix(in srgb, var(--accent) 8%, transparent);
+  box-shadow: 0 4px 16px rgba(125, 94, 227, 0.3), 0 0 0 5px color-mix(in srgb, var(--accent) 10%, transparent);
   margin-bottom: 14px;
 }
 
@@ -884,10 +877,7 @@ h2 {
   font-weight: 680;
   letter-spacing: -0.01em;
   margin: 0;
-  background: var(--accent-gradient);
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
+  color: var(--text);
 }
 
 /* Ambient robot activity: one muted line, or a folded run of status lines.
@@ -1242,7 +1232,7 @@ h2 {
   background: rgba(255, 255, 255, 0.024);
   border: 1px solid var(--line-soft);
   color: var(--muted);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--mono);
   font-size: 11px;
   line-height: 1.45;
   white-space: pre-wrap;
@@ -1290,7 +1280,7 @@ h2 {
   flex-shrink: 0;
   width: 100%;
   padding: 8px 24px 16px;
-  background: linear-gradient(180deg, transparent, color-mix(in srgb, var(--bg) 75%, transparent) 28%, var(--bg));
+  background: var(--bg);
   display: flex;
   justify-content: center;
   z-index: 20;
@@ -1424,18 +1414,19 @@ h2 {
   min-height: 32px;
   padding: 0 13px;
   color: #fff;
-  background: var(--accent-gradient);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 2px 10px rgba(91, 96, 232, 0.32);
+  background: var(--accent-solid);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 1px 6px rgba(125, 94, 227, 0.28);
   font-weight: 600;
   cursor: pointer;
-  transition: background 0.18s ease, box-shadow 0.18s ease, transform 0.14s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: background 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease, transform 0.14s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .send-button:hover {
-  background: var(--accent-gradient-rev);
+  background: var(--accent-solid-hover);
+  border-color: rgba(255, 255, 255, 0.22);
   transform: translateY(-1px);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 4px 14px rgba(170, 123, 236, 0.42);
+  box-shadow: 0 3px 12px rgba(125, 94, 227, 0.38);
 }
 
 .send-button:active {
@@ -1443,13 +1434,15 @@ h2 {
 }
 
 .send-button.steer-mode {
-  background: linear-gradient(135deg, var(--warning), var(--accent-rose));
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 2px 10px color-mix(in srgb, var(--warning) 34%, transparent);
+  background: #d97706;
+  border-color: rgba(255, 255, 255, 0.16);
+  box-shadow: 0 1px 6px color-mix(in srgb, var(--warning) 30%, transparent);
 }
 
 .send-button.steer-mode:hover {
-  background: linear-gradient(135deg, color-mix(in srgb, var(--warning) 82%, white), color-mix(in srgb, var(--warning) 64%, var(--bg)));
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 4px 14px color-mix(in srgb, var(--warning) 48%, transparent);
+  background: var(--warning);
+  border-color: rgba(255, 255, 255, 0.24);
+  box-shadow: 0 3px 12px color-mix(in srgb, var(--warning) 42%, transparent);
 }
 
 .stop-button {
@@ -1564,7 +1557,7 @@ h2 {
   border-radius: 6px;
   background: rgba(4, 9, 11, 0.6);
   color: #d6e1e1;
-  font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font: 11px/1.4 var(--mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -1740,7 +1733,7 @@ h2 {
 
 .bt-bus-text {
   fill: #c6b5f7;
-  font: 800 7.5px/1 var(--mono, ui-monospace, SFMono-Regular, monospace);
+  font: 800 7.5px/1 var(--mono);
   letter-spacing: 0.06em;
   pointer-events: none;
 }
@@ -1753,7 +1746,7 @@ h2 {
 
 .bt-branch-text.branch-true-text {
   fill: #3eeaa7;
-  font: 700 8px/1 system-ui, sans-serif;
+  font: 700 8px/1 var(--font-sans);
   pointer-events: none;
 }
 
@@ -1765,7 +1758,7 @@ h2 {
 
 .bt-branch-text.branch-false-text {
   fill: #d4b584;
-  font: 700 8px/1 system-ui, sans-serif;
+  font: 700 8px/1 var(--font-sans);
   pointer-events: none;
 }
 
@@ -1777,7 +1770,7 @@ h2 {
 
 .bt-loop-text {
   fill: #4ae0c7;
-  font: 750 8.5px/1 var(--mono, ui-monospace, SFMono-Regular, monospace);
+  font: 750 8.5px/1 var(--mono);
   letter-spacing: 0.04em;
   pointer-events: none;
 }
@@ -1872,7 +1865,7 @@ h2 {
 }
 
 .bt-node .bt-node-kind-text {
-  font: 800 7px/1 var(--mono, ui-monospace, SFMono-Regular, monospace);
+  font: 800 7px/1 var(--mono);
   letter-spacing: 0.04em;
   pointer-events: none;
 }
@@ -1900,7 +1893,7 @@ h2 {
 
 .bt-node text {
   fill: #e7eeee;
-  font: 650 9px/1.05 Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font: 650 9px/1.05 var(--font-sans);
   pointer-events: none;
   user-select: none;
   -webkit-user-select: none;
@@ -1908,7 +1901,7 @@ h2 {
 
 .bt-node .bt-node-title {
   fill: #e7eeee;
-  font: 650 9px/1 Inter, ui-sans-serif, system-ui, sans-serif;
+  font: 650 9px/1 var(--font-sans);
   letter-spacing: 0.01em;
 }
 
@@ -1937,7 +1930,7 @@ h2 {
   padding: 1px 4px;
   margin-right: 4px;
   border-radius: 3px;
-  font-family: var(--mono, ui-monospace, SFMono-Regular, monospace);
+  font-family: var(--mono);
   font-size: 8px;
   font-weight: 750;
   line-height: 1.1;
@@ -2208,7 +2201,7 @@ body.session-dialog-open {
   min-width: 0;
   overflow-wrap: anywhere;
   color: var(--cyan);
-  font: 600 11px/1.35 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font: 600 11px/1.35 var(--mono);
 }
 
 .rtdl-history-modal-header {
@@ -2277,7 +2270,7 @@ body.session-dialog-open {
 
 .plan-record-label {
   color: var(--muted);
-  font: 600 11px/1.2 "JetBrains Mono", ui-monospace, monospace;
+  font: 600 11px/1.2 var(--mono);
 }
 
 .bt-node.status-success rect.bt-node-box {
@@ -2543,7 +2536,7 @@ body.session-dialog-open {
   color: #c8d8dc;
   white-space: pre-wrap;
   word-break: break-word;
-  font: 12px/1.42 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font: 12px/1.42 var(--mono);
 }
 
 .right-stack {
@@ -2645,7 +2638,7 @@ body.session-dialog-open {
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: linear-gradient(90deg, #8bea91, #6fd17d);
+  background: var(--success);
 }
 
 .audio-wave {
@@ -2982,7 +2975,7 @@ body.session-dialog-open {
   padding: 3px 0;
   border-bottom: 0;
   color: #b8c7c9;
-  font: 11px/1.42 "JetBrains Mono", "SFMono-Regular", Consolas, monospace;
+  font: 11px/1.42 var(--mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -3167,7 +3160,7 @@ body.session-dialog-open {
   min-width: 0;
   overflow: hidden;
   color: #d9e6e8;
-  font: 600 11px/1.35 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font: 600 11px/1.35 var(--mono);
   overflow-wrap: anywhere;
 }
 
@@ -3224,7 +3217,10 @@ body.session-dialog-open {
   height: 32px;
   border: 1px solid var(--line);
   border-radius: 6px;
-  background: var(--bg-2);
+  background:
+    linear-gradient(135deg, rgba(72, 166, 223, 0.16), transparent 34%),
+    radial-gradient(circle at 50% 84%, rgba(95, 205, 216, 0.16), transparent 38%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.04), rgba(0, 0, 0, 0));
   color: var(--text);
   padding: 0 9px;
 }
@@ -3383,7 +3379,10 @@ body.session-dialog-open {
   padding: 0 12px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: var(--bg-2);
+  background:
+    linear-gradient(135deg, rgba(72, 166, 223, 0.16), transparent 34%),
+    radial-gradient(circle at 50% 84%, rgba(95, 205, 216, 0.16), transparent 38%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.04), rgba(0, 0, 0, 0));
   color: var(--text);
   font-size: 13px;
   font-weight: 500;
@@ -3550,7 +3549,7 @@ body.session-dialog-open {
   border-radius: 4px;
   font-size: 10px;
   font-weight: 500;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--mono);
 }
 
 .item-pill.channel {
@@ -3850,7 +3849,7 @@ body.session-dialog-open {
 
 .detail-image figcaption {
   color: var(--muted);
-  font: 11px/1.3 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font: 11px/1.3 var(--mono);
 }
 
 /* Map-style tree interaction: the tree is panned by dragging and zoomed with

@@ -40,6 +40,7 @@ robonix_client = [
   "static/*.css",
   "static/*.js",
   "static/chunks/*.js",
+  "static/fonts/*",
   "proto/*.py",
   "proto/*.proto",
   "audio_device_server/*.py",

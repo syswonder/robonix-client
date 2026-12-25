@@ -133,7 +133,7 @@
 
 .studio-service-tab .tab-port {
   font-size: 10px;
-  font-family: ui-monospace, SFMono-Regular, monospace;
+  font-family: var(--mono);
   color: var(--muted);
   padding: 1px 5px;
   border-radius: 4px;
@@ -222,7 +222,7 @@
   min-height: 0;
   width: 100%;
   height: auto;
-  background: radial-gradient(circle at 50% 45%, #0d1018 0%, #05060a 78%);
+  background: var(--bg);
   overflow: hidden;
 }
 
@@ -311,7 +311,7 @@
 
 .studio-loading-text {
   font-size: 12px;
-  font-family: ui-monospace, SFMono-Regular, monospace;
+  font-family: var(--mono);
   color: var(--muted);
 }
 
@@ -337,7 +337,7 @@
   justify-content: center;
   text-align: center;
   padding: 24px;
-  background: radial-gradient(circle at 50% 45%, #0d1018 0%, #05060a 78%);
+  background: var(--bg);
   z-index: 10;
   gap: 10px;
 }
@@ -368,7 +368,7 @@
   color: var(--muted);
   max-width: 440px;
   line-height: 1.5;
-  font-family: ui-monospace, SFMono-Regular, monospace;
+  font-family: var(--mono);
 }
 
 .studio-empty-scan-btn {

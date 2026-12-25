@@ -889,7 +889,7 @@
 
 .vitals-provider-card-code {
   color: #9fd4c4;
-  font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-family: var(--mono);
   font-size: 10px;
 }
 
@@ -925,7 +925,7 @@
 
 .vitals-provider-card-cap-bind {
   color: #5f7b84;
-  font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-family: var(--mono);
   font-size: 9px;
 }
 
@@ -1011,7 +1011,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: #c6dbdf;
-  font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-family: var(--mono);
   font-size: 10px;
 }
 

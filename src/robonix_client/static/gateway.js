@@ -566,7 +566,7 @@ function drawGatewayScan(canvas, scan) {
   const centerY = viewHeight / 2;
   const ringStep = [0.5, 1, 2, 5, 10, 20, 50].find((step) => maxRange / step <= 5) || 50;
   context.lineWidth = 1;
-  context.font = "10px ui-monospace, SFMono-Regular, Menlo, monospace";
+  context.font = "10px 'JetBrains Mono', 'Noto Sans CJK SC', ui-monospace, SFMono-Regular, Menlo, monospace";
   context.textAlign = "left";
   context.textBaseline = "bottom";
   for (let ring = ringStep; ring <= maxRange + 1e-6; ring += ringStep) {

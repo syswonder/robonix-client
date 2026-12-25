@@ -333,7 +333,7 @@ class ComputeNodePanel {
 
       // Horizontal gridlines with a min/max label each.
       context.fillStyle = dim;
-      context.font = "9px Inter, ui-sans-serif, system-ui, sans-serif";
+      context.font = '9px "DM Sans", "Noto Sans CJK SC", ui-sans-serif, system-ui, sans-serif';
       context.strokeStyle = line;
       context.lineWidth = 1;
       for (let i = 0; i <= 2; i += 1) {

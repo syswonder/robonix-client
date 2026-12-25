@@ -825,7 +825,7 @@ function drawControlLidarRadar(canvas, frame, isMain = false) {
   context.lineWidth = 1;
   if (isMain) {
     const step = maxRange <= 4 ? 1 : maxRange <= 8 ? 2 : 3;
-    context.font = "10.5px ui-monospace, SFMono-Regular, Menlo, monospace";
+    context.font = "10.5px 'JetBrains Mono', 'Noto Sans CJK SC', ui-monospace, SFMono-Regular, Menlo, monospace";
     for (let r = step; r <= maxRange + 0.05; r += step) {
       context.strokeStyle = "rgba(255, 255, 255, 0.09)";
       context.beginPath();
@@ -857,7 +857,7 @@ function drawControlLidarRadar(canvas, frame, isMain = false) {
 
   if (isMain) {
     context.fillStyle = "rgba(170, 123, 236, 0.95)";
-    context.font = "600 10.5px ui-monospace, SFMono-Regular, Menlo, monospace";
+    context.font = "600 10.5px 'JetBrains Mono', 'Noto Sans CJK SC', ui-monospace, SFMono-Regular, Menlo, monospace";
     context.textAlign = "center";
     context.textBaseline = "bottom";
     context.fillText("FWD", cx, cy - radius - 8);
@@ -1137,7 +1137,7 @@ function drawControlGnssPlot(canvas, trail, data, isMain = false) {
   if (!trail.length) {
     if (isMain) {
       context.fillStyle = "rgba(156, 163, 175, 0.6)";
-      context.font = "10.5px ui-monospace, SFMono-Regular, Menlo, monospace";
+      context.font = "10.5px 'JetBrains Mono', 'Noto Sans CJK SC', ui-monospace, SFMono-Regular, Menlo, monospace";
       context.textAlign = "center";
       context.textBaseline = "middle";
       context.fillText(t(data ? "No position to plot" : "Waiting for data"), width / 2, height / 2);
@@ -1179,7 +1179,7 @@ function drawControlGnssPlot(canvas, trail, data, isMain = false) {
 
   if (isMain) {
     context.fillStyle = "rgba(156, 163, 175, 0.65)";
-    context.font = "9.5px ui-monospace, SFMono-Regular, Menlo, monospace";
+    context.font = "9.5px 'JetBrains Mono', 'Noto Sans CJK SC', ui-monospace, SFMono-Regular, Menlo, monospace";
     context.textAlign = "right";
     context.textBaseline = "top";
     context.fillText(`±${Math.ceil(half)} m`, width - 8, 6);

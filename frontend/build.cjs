@@ -14,5 +14,5 @@ esbuild.buildSync({
 });
 esbuild.buildSync({
   entryPoints: { "styles": "src/styles/main.css" },
-  outdir, bundle: true, minify: true,
+  outdir, bundle: true, minify: true, external: ["./fonts/*"],
 });

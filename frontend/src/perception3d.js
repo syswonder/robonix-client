@@ -17,7 +17,7 @@ const SCAN_COLOR = new THREE.Color(0x5eead4);
 const POSE_COLOR = 0xaa7bec;
 const OBJECT_COLOR = 0xfbbf24;
 const REGION_COLOR = 0x818cf8;
-const LABEL_FONT = "600 28px Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif";
+const LABEL_FONT = '600 28px "DM Sans", "Noto Sans CJK SC", ui-sans-serif, system-ui, -apple-system, sans-serif';
 
 /// ROS is x forward, y left, z up; the scene is y up, so z = -ros.y.
 const toScene = (x, y, z = 0) => new THREE.Vector3(x, z, -y);

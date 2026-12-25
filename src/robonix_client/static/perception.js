@@ -971,7 +971,7 @@ function perceptionHorizon(size) {
 
     // Pitch ladder
     context.lineWidth = 1;
-    context.font = "8.5px ui-monospace, SFMono-Regular, Menlo, monospace";
+    context.font = "8.5px 'JetBrains Mono', 'Noto Sans CJK SC', ui-monospace, SFMono-Regular, Menlo, monospace";
     context.textAlign = "center";
     context.textBaseline = "middle";
     for (const degrees of [-30, -15, 15, 30]) {
@@ -1896,7 +1896,7 @@ function perceptionMountPose(entry, main, stage) {
     const toPx = (x, y) => [width / 2 + (x - centerX) * scale, height / 2 - (y - centerY) * scale];
     const step = half > 8 ? 5 : 1;
     context.lineWidth = 1;
-    context.font = "10px ui-monospace, SFMono-Regular, Menlo, monospace";
+    context.font = "10px 'JetBrains Mono', 'Noto Sans CJK SC', ui-monospace, SFMono-Regular, Menlo, monospace";
     context.fillStyle = "rgba(107, 114, 128, 0.9)";
     context.textAlign = "left";
     context.textBaseline = "bottom";

@@ -548,7 +548,7 @@ INDEX_HTML = """<!DOCTYPE html>
 <html><head><meta charset="utf-8" />
 <title>robonix audio device server</title>
 <style>
-  body { font-family: -apple-system, sans-serif; margin: 2rem; max-width: 900px;
+  body { font-family: "DM Sans", "Noto Sans CJK SC", "Noto Sans SC", system-ui, -apple-system, sans-serif; margin: 2rem; max-width: 900px;
          background: #0e0e10; color: #eaeaea; }
   h1 { font-size: 18px; margin-bottom: 1rem; color: #4caf50; }
   .row { display: flex; gap: 1rem; margin-bottom: 1rem; align-items: center; }
@@ -557,9 +557,9 @@ INDEX_HTML = """<!DOCTYPE html>
            border: 1px solid #333; }
   .vu { height: 28px; background: #1c1c20; border: 1px solid #333; position: relative; }
   .vu .bar { height: 100%; width: 0%; background: #4caf50; transition: width 50ms; }
-  .status { font-size: 12px; color: #777; margin-bottom: 0.6rem; font-family: Menlo, monospace; }
+  .status { font-size: 12px; color: #777; margin-bottom: 0.6rem; font-family: "JetBrains Mono", ui-monospace, Menlo, monospace; }
   .log { background: #0a0a0c; border: 1px solid #222; padding: 8px; height: 240px;
-         overflow-y: scroll; font-family: Menlo, monospace; font-size: 11px;
+         overflow-y: scroll; font-family: "JetBrains Mono", ui-monospace, Menlo, monospace; font-size: 11px;
          color: #b8b8c0; white-space: pre; }
   button { background: #2c2c30; color: #eaeaea; border: 1px solid #333;
            padding: 6px 14px; cursor: pointer; }
