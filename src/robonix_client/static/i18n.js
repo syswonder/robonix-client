@@ -1217,6 +1217,11 @@
     "Selected model is unavailable": "所选模型当前不可用",
     "Turn off Thinking & Retry": "关闭思考并重试",
     "Switch Model": "切换模型",
+    "Use model default": "跟随模型默认设置",
+    "Fastest, no reasoning": "最快响应，不进行深度思考",
+    "Brief reasoning": "轻度思考，兼顾速度与准确度",
+    "Balanced depth": "均衡思考深度",
+    "Deep reasoning": "深度推理，适合复杂规划",
   };
 
   // Legacy status rows stored the translated text instead of the key. Build a

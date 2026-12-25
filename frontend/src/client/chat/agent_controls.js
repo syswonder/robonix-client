@@ -24,15 +24,17 @@ const BREAKDOWN_LABELS = {
   reserve: "Response Reserve",
 };
 
-const EFFORT_OPTIONS = [
-  { value: "", label: "Auto" },
-  { value: "none", label: "Off" },
-  { value: "low", label: "Low" },
-  { value: "medium", label: "Medium" },
-  { value: "high", label: "High" },
+const EFFORT_ITEMS = [
+  { value: "", label: "Auto", short: "Auto", desc: "Use model default" },
+  { value: "none", label: "Off", short: "Off", desc: "Fastest, no reasoning" },
+  { value: "low", label: "Low", short: "Low", desc: "Brief reasoning" },
+  { value: "medium", label: "Medium", short: "Medium", desc: "Balanced depth" },
+  { value: "high", label: "High", short: "High", desc: "Deep reasoning" },
 ];
 
-let openPopover = ""; // "" | "model" | "context" | "telemetry"
+const RING_CIRCUMFERENCE = 2 * Math.PI * 5.2;
+
+let openPopover = ""; // "" | "model" | "thinking" | "context" | "telemetry"
 let runtimeFetchInFlight = false;
 let lastRuntimeKey = "";
 let onCompactionNotice = null;
@@ -59,13 +61,166 @@ function formatDurationMs(ms) {
   return `${(n / 1000).toFixed(n >= 10_000 ? 1 : 2)}s`;
 }
 
+/**
+ * Resolve a dark-theme-friendly brand logo SVG from model / provider / id.
+ * Unknown models receive a crisp default geometric chip icon.
+ */
+export function resolveModelBrand(modelName = "", provider = "", id = "") {
+  const hay = `${provider} ${modelName} ${id}`.toLowerCase();
+
+  if (hay.includes("deepseek") || /\bds[-_]/.test(hay)) {
+    return {
+      key: "deepseek",
+      color: "#5b8cff",
+      bg: "rgba(91, 140, 255, 0.14)",
+      svg: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <path d="M4.2 14.3c.7 3.2 3.8 5.4 7.7 5.4 4.7 0 8.1-3 8.1-7.1 0-2.6-1.4-4.7-3.7-5.8-.7-.3-1.4-.5-2.1-.5-1.1 0-2 .6-2.4 1.6-.4-.9-1.3-1.6-2.5-1.6-1.9 0-3.2 1.5-3.2 3.5 0 .7.2 1.3.5 1.8-.9.4-1.8.3-2.5-.3-.3 1-.3 2 .1 3Z" fill="currentColor" opacity="0.22"/>
+        <path d="M4.2 14.3c.7 3.2 3.8 5.4 7.7 5.4 4.7 0 8.1-3 8.1-7.1 0-2.6-1.4-4.7-3.7-5.8-.7-.3-1.4-.5-2.1-.5-1.1 0-2 .6-2.4 1.6-.4-.9-1.3-1.6-2.5-1.6-1.9 0-3.2 1.5-3.2 3.5 0 .7.2 1.3.5 1.8-.9.4-1.8.3-2.5-.3-.3 1-.3 2 .1 3Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+        <circle cx="15" cy="11.6" r="1.2" fill="currentColor"/>
+      </svg>`,
+    };
+  }
+  if (hay.includes("openai") || /\b(gpt|o1|o3|o4|chatgpt)\b/.test(hay) || hay.includes("gpt-")) {
+    return {
+      key: "openai",
+      color: "#e5e7eb",
+      bg: "rgba(229, 231, 235, 0.12)",
+      svg: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 3.2a4.3 4.3 0 0 1 3.7 2.2l1.6 2.8a4.3 4.3 0 0 1 0 4.3l-1.6 2.8a4.3 4.3 0 0 1-3.7 2.2"/>
+        <path d="M12 20.8a4.3 4.3 0 0 1-3.7-2.2l-1.6-2.8a4.3 4.3 0 0 1 0-4.3l1.6-2.8A4.3 4.3 0 0 1 12 3.2"/>
+        <polygon points="12 8.2 15.3 10.1 15.3 13.9 12 15.8 8.7 13.9 8.7 10.1"/>
+      </svg>`,
+    };
+  }
+  if (hay.includes("anthropic") || hay.includes("claude")) {
+    return {
+      key: "anthropic",
+      color: "#e08b67",
+      bg: "rgba(224, 139, 103, 0.14)",
+      svg: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9"/>
+      </svg>`,
+    };
+  }
+  if (hay.includes("google") || hay.includes("gemini")) {
+    return {
+      key: "google",
+      color: "#60a5fa",
+      bg: "rgba(96, 165, 250, 0.14)",
+      svg: `<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <path d="M12 2.5c.8 5.2 4.3 8.7 9.5 9.5-5.2.8-8.7 4.3-9.5 9.5-.8-5.2-4.3-8.7-9.5-9.5 5.2-.8 8.7-4.3 9.5-9.5Z"/>
+      </svg>`,
+    };
+  }
+  if (hay.includes("qwen") || hay.includes("dashscope") || hay.includes("tongyi") || hay.includes("aliyun")) {
+    return {
+      key: "qwen",
+      color: "#9f87ff",
+      bg: "rgba(159, 135, 255, 0.15)",
+      svg: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linejoin="round" aria-hidden="true">
+        <polygon points="12 2.8 20 7.4 20 16.6 12 21.2 4 16.6 4 7.4"/>
+        <circle cx="12" cy="12" r="3.2"/>
+        <path d="M14.3 14.3 18 18"/>
+      </svg>`,
+    };
+  }
+  if (hay.includes("moonshot") || hay.includes("kimi")) {
+    return {
+      key: "kimi",
+      color: "#e2e8f0",
+      bg: "rgba(226, 232, 240, 0.12)",
+      svg: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M18.5 14.5A7.5 7.5 0 0 1 9.5 5.5a7.5 7.5 0 1 0 9 9Z"/>
+        <circle cx="17.2" cy="6.8" r="1.3" fill="currentColor" stroke="none"/>
+      </svg>`,
+    };
+  }
+  if (hay.includes("zhipu") || hay.includes("glm") || hay.includes("bigmodel")) {
+    return {
+      key: "glm",
+      color: "#818cf8",
+      bg: "rgba(129, 140, 248, 0.15)",
+      svg: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M5 6h14L5 18h14"/>
+      </svg>`,
+    };
+  }
+  if (hay.includes("minimax")) {
+    return {
+      key: "minimax",
+      color: "#f472b6",
+      bg: "rgba(244, 114, 182, 0.14)",
+      svg: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+        <path d="M4 15V9M8 18V6M12 15V9M16 18V6M20 15V9"/>
+      </svg>`,
+    };
+  }
+  if (hay.includes("xai") || hay.includes("grok")) {
+    return {
+      key: "grok",
+      color: "#f8fafc",
+      bg: "rgba(248, 250, 252, 0.12)",
+      svg: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="7.5"/>
+        <path d="M6.5 17.5 19 5"/>
+      </svg>`,
+    };
+  }
+  if (hay.includes("meta") || hay.includes("llama")) {
+    return {
+      key: "llama",
+      color: "#38bdf8",
+      bg: "rgba(56, 189, 248, 0.14)",
+      svg: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M18.2 8.2c2.1 0 3.3 1.7 3.3 3.8s-1.2 3.8-3.3 3.8c-2.6 0-4.6-4.5-6.2-6.1-1.6-1.6-3.2-1.5-4.4-1.5-2 0-3.1 1.7-3.1 3.8s1.1 3.8 3.1 3.8c2.6 0 4.6-4.5 6.2-6.1 1.6-1.6 3.2-1.5 4.4-1.5Z"/>
+      </svg>`,
+    };
+  }
+  if (hay.includes("mistral")) {
+    return {
+      key: "mistral",
+      color: "#fbbf24",
+      bg: "rgba(251, 191, 36, 0.14)",
+      svg: `<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <rect x="3" y="5" width="4" height="14" rx="1"/>
+        <rect x="17" y="5" width="4" height="14" rx="1"/>
+        <rect x="7" y="9" width="4" height="4" rx="0.8"/>
+        <rect x="13" y="9" width="4" height="4" rx="0.8"/>
+        <rect x="10" y="13" width="4" height="4" rx="0.8"/>
+      </svg>`,
+    };
+  }
+  if (hay.includes("ollama") || hay.includes("vllm") || hay.includes("local")) {
+    return {
+      key: "local",
+      color: "#34d399",
+      bg: "rgba(52, 211, 153, 0.14)",
+      svg: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="3" y="4" width="18" height="16" rx="2.5"/>
+        <path d="m8 10 3 2-3 2M13 14h3"/>
+      </svg>`,
+    };
+  }
+
+  return {
+    key: "default",
+    color: "#c4b5fd",
+    bg: "rgba(196, 181, 253, 0.12)",
+    svg: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <rect x="5" y="5" width="14" height="14" rx="2.5"/>
+      <rect x="9.5" y="9.5" width="5" height="5" rx="1"/>
+      <path d="M9 2v3M15 2v3M9 19v3M15 19v3M19 9h3M19 15h3M2 9h3M2 15h3"/>
+    </svg>`,
+  };
+}
+
 function closeAllPopovers() {
   openPopover = "";
-  ["pilotModelPopover", "contextPopover", "telemetryPopover"].forEach((id) => {
+  ["pilotModelPopover", "thinkingPopover", "contextPopover", "telemetryPopover"].forEach((id) => {
     const el = maybe(id);
     if (el) el.hidden = true;
   });
-  ["pilotModelTrigger", "contextMeterTrigger", "telemetryTrigger"].forEach((id) => {
+  ["pilotModelTrigger", "thinkingTrigger", "contextMeterTrigger", "telemetryTrigger"].forEach((id) => {
     const el = maybe(id);
     if (el) {
       el.setAttribute("aria-expanded", "false");
@@ -83,6 +238,7 @@ function togglePopover(name) {
   openPopover = name;
   const map = {
     model: ["pilotModelPopover", "pilotModelTrigger"],
+    thinking: ["thinkingPopover", "thinkingTrigger"],
     context: ["contextPopover", "contextMeterTrigger"],
     telemetry: ["telemetryPopover", "telemetryTrigger"],
   };
@@ -106,13 +262,20 @@ export function openModelSwitcher() {
   togglePopover("model");
 }
 
-export function quickTurnOffThinkingAndRetry() {
-  state.settings.reasoningEffort = "none";
-  const select = maybe("reasoningEffortSelect");
-  if (select) select.value = "none";
+export function setReasoningEffort(nextValue, { apply = true } = {}) {
+  const normalized = String(nextValue || "").trim().toLowerCase();
+  state.settings.reasoningEffort = normalized;
+  const hiddenSelect = maybe("reasoningEffortSelect");
+  if (hiddenSelect) hiddenSelect.value = normalized;
   saveSettings();
   renderAgentControls();
-  refreshPilotRuntime({ applyConfig: true, force: true });
+  if (apply) {
+    refreshPilotRuntime({ applyConfig: true, force: true });
+  }
+}
+
+export function quickTurnOffThinkingAndRetry() {
+  setReasoningEffort("none", { apply: true });
   if (typeof onRetryWithoutThinking === "function") {
     onRetryWithoutThinking();
   }
@@ -191,26 +354,39 @@ async function triggerManualCompaction() {
   }
 }
 
-function activeModelLabel() {
-  const metaModel = state.pilotRuntime?.model;
+function activeModelEntry() {
+  const models = state.pilotRuntime?.available_models || [];
   if (state.settings.modelId) {
-    const found = (state.pilotRuntime?.available_models || []).find((m) => m.id === state.settings.modelId);
-    return found?.model || found?.id || state.settings.modelId;
+    const found = models.find((m) => m.id === state.settings.modelId);
+    if (found) return found;
+    return { id: state.settings.modelId, model: state.settings.modelId, provider: "" };
   }
-  return metaModel?.model || metaModel?.id || t("Default model");
+  const metaModel = state.pilotRuntime?.model;
+  if (metaModel) {
+    return { id: metaModel.id || "", model: metaModel.model || metaModel.id || "", provider: metaModel.provider || "" };
+  }
+  return { id: "", model: "", provider: "" };
 }
 
 function renderModelTriggerAndPopover() {
   const trigger = maybe("pilotModelTrigger");
   const label = maybe("pilotModelLabel");
+  const iconEl = maybe("pilotModelBrandIcon");
+  const active = activeModelEntry();
+  const displayName = active.model || active.id || t("Default model");
+  const brand = resolveModelBrand(active.model, active.provider, active.id);
+
   if (label) {
-    label.textContent = activeModelLabel();
+    label.textContent = displayName;
+  }
+  if (iconEl) {
+    iconEl.innerHTML = brand.svg;
+    iconEl.style.color = brand.color;
   }
   if (trigger) {
-    const provider = state.pilotRuntime?.model?.provider;
-    trigger.title = provider
-      ? `${t("Model")}: ${activeModelLabel()} (${provider})`
-      : `${t("Model")}: ${activeModelLabel()}`;
+    trigger.title = active.provider
+      ? `${t("Model")}: ${displayName} (${active.provider})`
+      : `${t("Model")}: ${displayName}`;
   }
 
   const pop = maybe("pilotModelPopover");
@@ -249,6 +425,19 @@ function renderModelTriggerAndPopover() {
       btn.className = `model-option-row${isSelected ? " selected" : ""}${!item.available ? " unavailable" : ""}`;
       btn.disabled = !item.available;
 
+      const itemBrand = resolveModelBrand(item.model, item.provider, item.id);
+      const rowMain = document.createElement("div");
+      rowMain.className = "model-option-main";
+
+      const badge = document.createElement("span");
+      badge.className = "model-brand-badge";
+      badge.style.color = itemBrand.color;
+      badge.style.backgroundColor = itemBrand.bg;
+      badge.innerHTML = itemBrand.svg;
+
+      const info = document.createElement("div");
+      info.className = "model-option-info";
+
       const top = document.createElement("div");
       top.className = "model-option-top";
       const name = document.createElement("span");
@@ -283,8 +472,12 @@ function renderModelTriggerAndPopover() {
       }
       meta.textContent = parts.filter(Boolean).join(" · ");
 
-      btn.append(top, meta);
-      btn.addEventListener("click", () => {
+      info.append(top, meta);
+      rowMain.append(badge, info);
+      btn.appendChild(rowMain);
+
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
         state.settings.modelId = item.is_default ? "" : item.id;
         saveSettings();
         closeAllPopovers();
@@ -297,31 +490,77 @@ function renderModelTriggerAndPopover() {
   pop.appendChild(list);
 }
 
-function renderEffortSelect() {
-  const select = maybe("reasoningEffortSelect");
-  if (!select) return;
+function renderThinkingTriggerAndPopover() {
   const current = String(state.settings.reasoningEffort || "").trim().toLowerCase();
-  const labels = {
-    "": `${t("Thinking")}: ${t("Auto")}`,
-    none: `${t("Thinking")}: ${t("Off")}`,
-    low: `${t("Thinking")}: ${t("Low")}`,
-    medium: `${t("Thinking")}: ${t("Medium")}`,
-    high: `${t("Thinking")}: ${t("High")}`,
-  };
-  Array.from(select.options).forEach((opt) => {
-    if (Object.prototype.hasOwnProperty.call(labels, opt.value)) {
-      opt.textContent = labels[opt.value];
-    }
-  });
-  if (select.value !== current) {
-    select.value = current;
+  const trigger = maybe("thinkingTrigger");
+  const label = maybe("thinkingLabel");
+  const hiddenSelect = maybe("reasoningEffortSelect");
+  if (hiddenSelect && hiddenSelect.value !== current) {
+    hiddenSelect.value = current;
   }
+
+  const found = EFFORT_ITEMS.find((item) => item.value === current) || EFFORT_ITEMS[0];
+  if (label) {
+    label.textContent = current === "" ? `${t("Thinking")}: ${t("Auto")}` : `${t("Thinking")}: ${t(found.label)}`;
+  }
+  if (trigger) {
+    const isBoosted = ["low", "medium", "high"].includes(current);
+    const isOff = current === "none";
+    trigger.classList.toggle("thinking-boost", isBoosted);
+    trigger.classList.toggle("thinking-off", isOff);
+  }
+
+  const pop = maybe("thinkingPopover");
+  if (!pop || pop.hidden) return;
+  clear(pop);
+
+  const header = document.createElement("div");
+  header.className = "popover-header";
+  const title = document.createElement("strong");
+  title.textContent = t("Thinking level");
+  header.appendChild(title);
+  pop.appendChild(header);
+
+  const list = document.createElement("div");
+  list.className = "thinking-option-list";
+  EFFORT_ITEMS.forEach((item) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    const selected = item.value === current;
+    btn.className = `thinking-option-row${selected ? " selected" : ""}`;
+
+    const left = document.createElement("div");
+    left.className = "thinking-option-text";
+    const name = document.createElement("span");
+    name.className = "thinking-option-name";
+    name.textContent = t(item.label);
+    const desc = document.createElement("span");
+    desc.className = "thinking-option-desc";
+    desc.textContent = t(item.desc);
+    left.append(name, desc);
+
+    btn.appendChild(left);
+    if (selected) {
+      const check = document.createElement("span");
+      check.className = "thinking-check";
+      check.textContent = "✓";
+      btn.appendChild(check);
+    }
+
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      closeAllPopovers();
+      setReasoningEffort(item.value, { apply: true });
+    });
+    list.appendChild(btn);
+  });
+  pop.appendChild(list);
 }
 
 function renderContextTriggerAndPopover() {
   const trigger = maybe("contextMeterTrigger");
   const pctEl = maybe("contextMeterPct");
-  const fillEl = maybe("contextMeterFill");
+  const ringEl = maybe("contextRingProgress");
   const ctx = state.pilotRuntime?.context || null;
 
   const pct = typeof ctx?.used_pct === "number" ? ctx.used_pct : null;
@@ -333,21 +572,25 @@ function renderContextTriggerAndPopover() {
     trigger.classList.toggle("compacting", compacting);
     trigger.classList.toggle("warn", !compacting && pct !== null && pct >= 65 && pct < 85);
     trigger.classList.toggle("danger", !compacting && pct !== null && pct >= 85);
+    trigger.title = win
+      ? `${t("Context Window")}: ${formatTokensShort(used)} / ${formatTokensShort(win)} (${(pct ?? 0).toFixed(1)}%)`
+      : t("Context window usage and compaction");
   }
   if (pctEl) {
     if (compacting) {
       pctEl.textContent = t("Compacting...");
     } else if (pct !== null && win) {
-      pctEl.textContent = `${Math.round(pct)}% · ${formatTokensShort(used)}/${formatTokensShort(win)}`;
+      pctEl.textContent = `${Math.round(pct)}%`;
     } else if (used > 0) {
-      pctEl.textContent = `${formatTokensShort(used)} tok`;
+      pctEl.textContent = `${formatTokensShort(used)}`;
     } else {
-      pctEl.textContent = t("Context");
+      pctEl.textContent = "0%";
     }
   }
-  if (fillEl) {
-    const clamped = pct !== null ? Math.min(100, Math.max(0, pct)) : 0;
-    fillEl.style.width = `${clamped}%`;
+  if (ringEl) {
+    const ratio = pct !== null ? Math.min(1, Math.max(pct > 0 ? 0.04 : 0, pct / 100)) : 0;
+    ringEl.style.strokeDasharray = `${RING_CIRCUMFERENCE.toFixed(2)}`;
+    ringEl.style.strokeDashoffset = `${(RING_CIRCUMFERENCE * (1 - ratio)).toFixed(2)}`;
   }
 
   const pop = maybe("contextPopover");
@@ -361,7 +604,8 @@ function renderContextTriggerAndPopover() {
   title.textContent = t("Context Window");
   const sub = document.createElement("div");
   sub.className = "popover-sub";
-  const modelName = state.pilotRuntime?.model?.model || activeModelLabel();
+  const active = activeModelEntry();
+  const modelName = active.model || active.id || t("Default model");
   const sourceLabel = ctx?.window_source && ctx.window_source !== "unavailable" ? ` · ${ctx.window_source}` : "";
   sub.textContent = `${modelName}${sourceLabel}`;
   titleWrap.append(title, sub);
@@ -424,7 +668,6 @@ function renderContextTriggerAndPopover() {
   }
   pop.appendChild(rowsRoot);
 
-  // Meta chips: message count, images, actual prompt/cached tokens
   if (ctx) {
     const metaLine = document.createElement("div");
     metaLine.className = "context-meta-line";
@@ -440,7 +683,6 @@ function renderContextTriggerAndPopover() {
     pop.appendChild(metaLine);
   }
 
-  // Compaction lifecycle card + button
   const compactBox = document.createElement("div");
   compactBox.className = "context-compaction-box";
 
@@ -474,7 +716,10 @@ function renderContextTriggerAndPopover() {
   compactBtn.className = "compact-action-btn";
   compactBtn.disabled = compacting || state.busy || !state.pilotRuntimeSupported;
   compactBtn.textContent = compacting ? t("Compacting...") : t("Compact now");
-  compactBtn.addEventListener("click", (e) => { e.stopPropagation(); triggerManualCompaction(); });
+  compactBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    triggerManualCompaction();
+  });
 
   compactBox.append(compactInfo, compactBtn);
   pop.appendChild(compactBox);
@@ -500,7 +745,7 @@ function renderTelemetryTriggerAndPopover() {
     } else if (health === "error") {
       label.textContent = t("Model issue");
     } else if (metrics?.tokens_per_sec) {
-      const tps = `${Number(metrics.tokens_per_sec).toFixed(1)} tok/s`;
+      const tps = `${Math.round(Number(metrics.tokens_per_sec))} tok/s`;
       const lat = metrics.ttft_ms ? ` · ${formatDurationMs(metrics.ttft_ms)}` : "";
       label.textContent = `${tps}${lat}`;
     } else if (metrics?.latency_ms) {
@@ -538,7 +783,6 @@ function renderTelemetryTriggerAndPopover() {
     pop.appendChild(detailBanner);
   }
 
-  // DeepSeek-Harness-style metrics grid
   const grid = document.createElement("div");
   grid.className = "telemetry-grid";
   const stats = [
@@ -603,7 +847,6 @@ function renderTelemetryTriggerAndPopover() {
     pop.appendChild(foot);
   }
 
-  // Runtime Sampling Overrides (Temperature & Max Tokens)
   const cfgBox = document.createElement("div");
   cfgBox.className = "telemetry-config-box";
   const cfgTitle = document.createElement("div");
@@ -654,7 +897,8 @@ function renderTelemetryTriggerAndPopover() {
   resetBtn.type = "button";
   resetBtn.className = "compact-action-btn secondary";
   resetBtn.textContent = t("Reset");
-  resetBtn.addEventListener("click", (e) => { e.stopPropagation();
+  resetBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
     state.settings.temperature = "";
     state.settings.maxTokens = "";
     saveSettings();
@@ -666,7 +910,8 @@ function renderTelemetryTriggerAndPopover() {
   applyBtn.type = "button";
   applyBtn.className = "compact-action-btn";
   applyBtn.textContent = t("Apply");
-  applyBtn.addEventListener("click", (e) => { e.stopPropagation();
+  applyBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
     const rawTemp = tempInput.value.trim();
     const rawMax = maxInput.value.trim();
     const parsedTemp = rawTemp === "" ? "" : Number(rawTemp);
@@ -690,7 +935,7 @@ function renderTelemetryTriggerAndPopover() {
 
 export function renderAgentControls() {
   renderModelTriggerAndPopover();
-  renderEffortSelect();
+  renderThinkingTriggerAndPopover();
   renderContextTriggerAndPopover();
   renderTelemetryTriggerAndPopover();
 }
@@ -699,6 +944,10 @@ export function bindAgentControls() {
   maybe("pilotModelTrigger")?.addEventListener("click", (e) => {
     e.stopPropagation();
     togglePopover("model");
+  });
+  maybe("thinkingTrigger")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    togglePopover("thinking");
   });
   maybe("contextMeterTrigger")?.addEventListener("click", (e) => {
     e.stopPropagation();
@@ -709,16 +958,18 @@ export function bindAgentControls() {
     togglePopover("telemetry");
   });
   maybe("reasoningEffortSelect")?.addEventListener("change", (e) => {
-    state.settings.reasoningEffort = String(e.target.value || "").trim().toLowerCase();
-    saveSettings();
-    renderAgentControls();
-    refreshPilotRuntime({ applyConfig: true, force: true });
+    setReasoningEffort(e.target.value, { apply: true });
   });
 
-  ["pilotModelPopover", "contextPopover", "telemetryPopover"].forEach((id) => maybe(id)?.addEventListener("click", (e) => e.stopPropagation()));
+  ["pilotModelPopover", "thinkingPopover", "contextPopover", "telemetryPopover"].forEach((id) => {
+    maybe(id)?.addEventListener("click", (e) => e.stopPropagation());
+  });
+
   document.addEventListener("click", (e) => {
     if (!openPopover) return;
-    if (e.target.closest(".composer-popover") || e.target.closest(".composer-pill")) return;
+    if (e.target.closest(".composer-popover") || e.target.closest(".composer-pill") || e.target.closest(".composer-ghost-metric")) {
+      return;
+    }
     closeAllPopovers();
   });
   document.addEventListener("keydown", (e) => {
