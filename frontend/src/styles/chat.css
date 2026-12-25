@@ -4614,12 +4614,18 @@ body.session-dialog-open {
   margin: 0 1px;
 }
 
+.composer {
+  container-type: inline-size;
+}
+
 /* Tier 1: Primary interactive agent controls (Model + Thinking) */
 .composer-agent-controls {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
 }
 
 /* Tier 2 + Tier 3 right cluster */
@@ -4627,13 +4633,19 @@ body.session-dialog-open {
   margin-left: auto;
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .composer-ambient-group {
   display: inline-flex;
   align-items: center;
   gap: 2px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .composer-pill-wrap {
@@ -5257,6 +5269,24 @@ body.session-dialog-open {
   color: var(--muted);
 }
 
+@container (max-width: 600px) {
+  .composer-divider {
+    display: none;
+  }
+  .composer-pill {
+    padding: 0 8px;
+    gap: 5px;
+  }
+  .composer-pill-text {
+    max-width: 108px;
+  }
+  .composer-right-controls {
+    width: 100%;
+    justify-content: space-between;
+    margin-left: 0;
+  }
+}
+
 @media (max-width: 720px) {
   .composer-divider {
     display: none;
@@ -5264,5 +5294,6 @@ body.session-dialog-open {
   .composer-right-controls {
     width: 100%;
     justify-content: space-between;
+    margin-left: 0;
   }
 }

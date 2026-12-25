@@ -1222,6 +1222,11 @@
     "Brief reasoning": "轻度思考，兼顾速度与准确度",
     "Balanced depth": "均衡思考深度",
     "Deep reasoning": "深度推理，适合复杂规划",
+    "Error": "异常",
+    "Thinking...": "正在思考...",
+    "Thinking... ({seconds}s)": "正在思考...（{seconds}秒）",
+    "Compacting conversation context ({detail})...": "正在压缩对话上下文（{detail}）...",
+    "Context compacted: {before} → {after} tokens (saved {pct}%, {evicted} msgs folded)": "上下文已压缩：{before} → {after} tokens（节省 {pct}%，合并 {evicted} 条消息）",
   };
 
   // Legacy status rows stored the translated text instead of the key. Build a

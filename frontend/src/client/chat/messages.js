@@ -113,7 +113,21 @@ function translatePilotStatus(raw) {
   const clean = String(raw || "").trim();
   if (!clean) return "";
   const stopInfo = parseStopRequestedStatus(clean);
-  return stopInfo ? stopInfo.text : t(clean);
+  if (stopInfo) return stopInfo.text;
+  const thinkSec = clean.match(/^Thinking\.\.\.\s*\((\d+)s\)$/i);
+  if (thinkSec) return t("Thinking... ({seconds}s)", { seconds: thinkSec[1] });
+  const compacted = clean.match(/^Context compacted:\s*(\S+)\s*(?:->|→)\s*(\S+)\s*tokens\s*\(saved\s*(\d+)%,\s*(\d+)\s*msgs folded\)$/i);
+  if (compacted) {
+    return t("Context compacted: {before} → {after} tokens (saved {pct}%, {evicted} msgs folded)", {
+      before: compacted[1],
+      after: compacted[2],
+      pct: compacted[3],
+      evicted: compacted[4],
+    });
+  }
+  const compacting = clean.match(/^Compacting conversation context\s*\(([^)]+)\)\.\.\.$/i);
+  if (compacting) return t("Compacting conversation context ({detail})...", { detail: compacting[1] });
+  return t(clean);
 }
 
 const COMPOSITE_ROLLUP_RE = /^RTDL\s+\w+\s+op_id=\S+\s+failed because one or more child nodes failed(?::\s*.*)?$/i;
