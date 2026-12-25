@@ -1,4 +1,5 @@
 import { applyAudioRoute, checkAudioServer, connectReverseAudio, enrollVoice, finishVoiceCapture, refreshAudioRoute, refreshHandsfree, refreshReverseBridge, refreshVoiceFinishSupport, refreshVoiceprintUsers, renderDeviceHint, renderHandsfree, rerenderAudioRouteForLanguage, selectedBridgeProvider, startAudioServer, startVoice, syncVoiceControls, testMicrophone, testSpeaker, toggleHandsfree } from "./audio/audio.js";
+import { bindAgentControls, refreshPilotRuntime, registerAgentControlCallbacks } from "./chat/agent_controls.js";
 import { addStatusLine, addTimeline, autoGrowInput, completeStopState, handlePilotEvent, renderMessages, renderTimeline, sendTask, setBusy, stopCurrentTask, updatePlanRecordResult, upsertPlanRecord } from "./chat/messages.js";
 import { closeActiveRtdl, closeNodeDetail, closeRtdlHistory, currentExecutionContext, detailSelections, executionSummaries, openActiveRtdl, openRtdlHistory, pickRunningIndex, refreshActivePlans, renderActivePlans, renderExecutionDetail, renderGoalPanel, renderHistoryExecutionDetail, renderPlan, renderSavedPlans, selectTask, setSidebarView } from "./chat/rtdl.js";
 import { bindSessionDialog, clearHistory, closeSessionDialog, flushPersist, loadConversations, newSession, openConversation, persistCurrentConversation, rememberLastSession, renameConversation, renderHistory, renderSessionChip, restoreLastSession, restoreSessionListState, toggleSessionList } from "./chat/storage.js";
@@ -81,6 +82,10 @@ async function init() {
     ttsNodeId: "",
     enrollUserId: "",
     enrollUserName: "",
+    modelId: "",
+    reasoningEffort: "",
+    temperature: "",
+    maxTokens: "",
     ...defaults,
     ...stored,
     ...persisted,
@@ -108,6 +113,22 @@ async function init() {
   rememberLastSession(state.sessionId);
   bindSettings();
   bindEvents();
+  registerAgentControlCallbacks({
+    compactionNotice: (msg, isMinor) => {
+      addStatusLine(msg, "activity", msg);
+      if (!isMinor) addTimeline("status", msg);
+    },
+    retryWithoutThinking: () => {
+      if (state.lastUserPrompt && !state.busy) {
+        const input = $("taskInput");
+        if (input) input.value = state.lastUserPrompt;
+        sendTask();
+      }
+    },
+  });
+  bindAgentControls();
+  window.addEventListener('robonix:settings', () => refreshPilotRuntime({ force: true }));
+  window.addEventListener('robonix:session-change', () => { state.pilotRuntime = null; refreshPilotRuntime({ force: true }); });
   restoreSessionListState();
   refreshVoiceprintUsers();
   bindStudioControls();
@@ -116,6 +137,7 @@ async function init() {
   renderTimeline();
   renderPlan();
   refreshSystem();
+  refreshPilotRuntime({ force: true });
   refreshActivePlans();
   refreshAudioRoute();
   refreshVoiceFinishSupport();

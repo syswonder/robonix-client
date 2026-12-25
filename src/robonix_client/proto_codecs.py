@@ -259,6 +259,16 @@ def pilot_event_to_dict(event: Any) -> dict[str, Any]:
     if event.HasField("status"):
         status_message = event.status.message
         status_state = int(event.status.state)
+        if status_message.startswith("__robonix_pilot_meta__:"):
+            parsed_meta = _safe_json(status_message[len("__robonix_pilot_meta__:"):])
+            data["kind"] = "pilot_meta"
+            data["meta"] = parsed_meta if isinstance(parsed_meta, dict) else {}
+            data["status"] = {
+                "sessionId": event.status.session_id,
+                "state": status_state,
+                "message": "",
+            }
+            return data
         status_data: dict[str, Any] = {
             "sessionId": event.status.session_id,
             "state": status_state,

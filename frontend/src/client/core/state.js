@@ -100,6 +100,10 @@ export const state = {
   // Last /api/system payload, so a language switch can re-render the
   // connection summary without waiting for the next 7 s poll.
   lastSystemData: null,
+  pilotRuntime: null,
+  pilotRuntimeSupported: null,
+  compacting: false,
+  lastUserPrompt: "",
   handsfreeSocket: null,
   handsfreeReconnect: null,
   audio: {

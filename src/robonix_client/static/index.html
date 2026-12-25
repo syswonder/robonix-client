@@ -359,6 +359,61 @@
                     </svg>
                       <span class="btn-label" data-i18n="Stop task">Stop task</span>
                     </button>
+                  <div class="composer-agent-controls" id="composerAgentControls">
+                    <div class="composer-pill-wrap">
+                      <button class="composer-pill model-pill" type="button" id="pilotModelTrigger"
+                        aria-haspopup="true" aria-expanded="false"
+                        title="Switch active LLM model" data-i18n-title="Switch active LLM model">
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                          stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <rect x="4" y="4" width="16" height="16" rx="2" />
+                          <rect x="9" y="9" width="6" height="6" />
+                          <path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3" />
+                        </svg>
+                        <span class="composer-pill-text" id="pilotModelLabel" data-i18n="Default model">Default model</span>
+                        <svg class="composer-caret" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                          stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <polyline points="6 9 12 15 18 9" />
+                        </svg>
+                      </button>
+                      <div class="composer-popover model-popover" id="pilotModelPopover" role="dialog" hidden></div>
+                    </div>
+
+                    <div class="composer-pill-wrap">
+                      <select class="composer-pill effort-select" id="reasoningEffortSelect"
+                        aria-label="Thinking level" data-i18n-aria-label="Thinking level"
+                        title="Adjust model thinking / reasoning effort" data-i18n-title="Adjust model thinking / reasoning effort">
+                        <option value="">Thinking: Auto</option>
+                        <option value="none">Thinking: Off</option>
+                        <option value="low">Thinking: Low</option>
+                        <option value="medium">Thinking: Medium</option>
+                        <option value="high">Thinking: High</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div class="composer-right-controls">
+                    <div class="composer-pill-wrap">
+                      <button class="composer-pill context-pill" type="button" id="contextMeterTrigger"
+                        aria-haspopup="true" aria-expanded="false"
+                        title="Context window usage and compaction" data-i18n-title="Context window usage and compaction">
+                        <span class="context-mini-bar" aria-hidden="true"><span class="context-mini-fill" id="contextMeterFill"></span></span>
+                        <span class="composer-pill-text" id="contextMeterPct" data-i18n="Context">Context</span>
+                      </button>
+                      <div class="composer-popover context-popover" id="contextPopover" role="dialog" hidden></div>
+                    </div>
+
+                    <div class="composer-pill-wrap">
+                      <button class="composer-pill telemetry-pill" type="button" id="telemetryTrigger"
+                        aria-haspopup="true" aria-expanded="false"
+                        title="Live output speed, latency, cache hit rate & parameters"
+                        data-i18n-title="Live output speed, latency, cache hit rate & parameters">
+                        <span class="health-dot stable" id="telemetryDot" aria-hidden="true"></span>
+                        <span class="composer-pill-text" id="telemetryLabel" data-i18n="Metrics">Metrics</span>
+                      </button>
+                      <div class="composer-popover telemetry-popover" id="telemetryPopover" role="dialog" hidden></div>
+                    </div>
+
                   <button class="send-button" type="submit" id="sendButton" title="Send task (Enter)"
                     data-i18n-title="Send task (Enter)">
                     <svg class="btn-icon send-icon" width="14" height="14" viewBox="0 0 24 24" fill="none"
@@ -375,6 +430,7 @@
                     </svg>
                       <span class="btn-label" data-i18n="Send">Send</span>
                     </button>
+                  </div>
                   </div>
                 </form>
               </div>

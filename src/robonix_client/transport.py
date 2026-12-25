@@ -49,6 +49,10 @@ class ClientSettings:
     tts_node_id: str = ""
     speaker_node_id: str = ""
     speaker_device_id: str = ""
+    model_id: str = ""
+    reasoning_effort: str = ""
+    temperature: float | None = None
+    max_tokens: int | None = None
 
     @classmethod
     def from_payload(cls, payload: dict[str, Any] | None) -> "ClientSettings":
@@ -71,7 +75,31 @@ class ClientSettings:
             tts_node_id=(payload.get("ttsNodeId") or "").strip(),
             speaker_node_id=(payload.get("speakerNodeId") or "").strip(),
             speaker_device_id=(payload.get("speakerDeviceId") or "").strip(),
+            model_id=(payload.get("modelId") or "").strip(),
+            reasoning_effort=(payload.get("reasoningEffort") or "").strip().lower(),
+            temperature=_parse_optional_float(payload.get("temperature"), 0.0, 2.0),
+            max_tokens=_parse_optional_int(payload.get("maxTokens"), 256, 131_072),
         )
+
+
+def _parse_optional_float(raw: Any, lo: float, hi: float) -> float | None:
+    if raw is None or raw == "":
+        return None
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        return None
+    return val if lo <= val <= hi else None
+
+
+def _parse_optional_int(raw: Any, lo: int, hi: int) -> int | None:
+    if raw is None or raw == "":
+        return None
+    try:
+        val = int(raw)
+    except (TypeError, ValueError):
+        return None
+    return val if lo <= val <= hi else None
 
 
 class RobonixApiError(RuntimeError):

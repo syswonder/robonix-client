@@ -218,6 +218,10 @@ export function collectSettings() {
     ttsNodeId: state.settings.ttsNodeId || "",
     enrollUserId: maybe("enrollUserId")?.value.trim() || state.settings.enrollUserId || "",
     enrollUserName: maybe("enrollUserName")?.value.trim() || state.settings.enrollUserName || "",
+    modelId: state.settings.modelId || "",
+    reasoningEffort: maybe("reasoningEffortSelect")?.value ?? state.settings.reasoningEffort ?? "",
+    temperature: state.settings.temperature ?? "",
+    maxTokens: state.settings.maxTokens ?? "",
   };
 }
 
