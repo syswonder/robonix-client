@@ -3,6 +3,7 @@ import { handlePilotMeta, openModelSwitcher, quickTurnOffThinkingAndRetry } from
 import { capabilityLabel, openRtdlHistory, planCalls, refreshActivePlans, renderPlan, snapshotHasActiveTasks, taskIsActive } from "./rtdl.js";
 import { attachmentStore, persistCurrentConversation, schedulePersist, storedBlobKeys } from "./storage.js";
 import { $, clear, copyText, maybe, robonixMarkSvg, setButtonLabel, setTextAll, t } from "../core/dom.js";
+import { markdownNodes as renderMarkdownNodes, appendInline } from "./markdown.js";
 import { interactionSettings, wsUrl } from "../core/settings.js";
 import { MAX_LIVE_BATCHES, TASK_TERMINAL, pendingRenders, scheduleRender, state } from "../core/state.js";
 
@@ -1236,22 +1237,13 @@ export function mergeFinalText(current, finalText) {
 // and `_`/`__` emphasis (they would mangle snake_case identifiers and tool ids).
 // ─────────────────────────────────────────────────────────────────────────────
 
-export const MD_HEADING = /^(#{1,6})\s+(.*)$/;
-export const MD_ULIST = /^\s*[-*+]\s+(.*)$/;
-export const MD_OLIST = /^\s*(\d+)[.)]\s+(.*)$/;
-export const MD_RULE = /^\s*(-{3,}|\*{3,}|_{3,})\s*$/;
-export const MD_FENCE = /^\s*```\s*([\w+-]*)\s*$/;
-export const MD_QUOTE = /^\s*>\s?(.*)$/;
-export const MD_LINK = /^(https?:\/\/|mailto:)/i;
-
-/// Cache the parsed nodes per message so a long stream does not re-parse every
-/// bubble on every chunk. Keyed by the message object, so nothing is stored on
-/// the message itself (it is persisted to disk as JSON).
 export const markdownCache = new WeakMap();
 
-/// `navigator.clipboard` exists only in secure contexts; a phone opening the
-/// client over plain HTTP at the robot's IP has none, so fall back to the
-/// legacy copy command there.
+export function markdownNodes(text) {
+  return renderMarkdownNodes(text, { t, copyText });
+}
+
+export { appendInline };
 
 export function appendAgentMarkdown(el, message) {
   const source = String(message.text || "");
@@ -1263,165 +1255,6 @@ export function appendAgentMarkdown(el, message) {
   // renderMessages clears the container first, so the cached nodes are detached
   // and safe to re-append.
   cached.nodes.forEach((node) => el.appendChild(node));
-}
-
-export function markdownNodes(text) {
-  const lines = String(text || "").replace(/\r\n?/g, "\n").split("\n");
-  const nodes = [];
-  const paragraph = [];
-  const flushParagraph = () => {
-    if (!paragraph.length) return;
-    const el = document.createElement("p");
-    appendInline(el, paragraph.join("\n"));
-    nodes.push(el);
-    paragraph.length = 0;
-  };
-  let i = 0;
-  while (i < lines.length) {
-    const line = lines[i];
-    const fence = line.match(MD_FENCE);
-    if (fence) {
-      flushParagraph();
-      const body = [];
-      i += 1;
-      while (i < lines.length && !MD_FENCE.test(lines[i])) {
-        body.push(lines[i]);
-        i += 1;
-      }
-      if (i < lines.length) i += 1; // consume the closing fence when present
-      const snippet = document.createElement("div");
-      snippet.className = "code-snippet";
-      const header = document.createElement("header");
-      header.className = "code-snippet-header";
-      const langSpan = document.createElement("span");
-      langSpan.className = "code-lang";
-      langSpan.textContent = fence[1] || "code";
-      const copyBtn = document.createElement("button");
-      copyBtn.type = "button";
-      copyBtn.className = "code-copy-btn";
-      copyBtn.title = t("Copy code");
-      copyBtn.innerHTML = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><span class="copy-text">${t("Copy")}</span>`;
-      const codeText = body.join("\n");
-      copyBtn.addEventListener("click", () => {
-        copyText(codeText).then(() => {
-          const span = copyBtn.querySelector(".copy-text");
-          if (span) span.textContent = t("Copied!");
-          setTimeout(() => {
-            if (span) span.textContent = t("Copy");
-          }, 2000);
-        }).catch(() => {});
-      });
-      header.append(langSpan, copyBtn);
-      const pre = document.createElement("pre");
-      const code = document.createElement("code");
-      if (fence[1]) code.className = `language-${fence[1]}`;
-      code.textContent = codeText;
-      pre.appendChild(code);
-      snippet.append(header, pre);
-      nodes.push(snippet);
-      continue;
-    }
-    if (!line.trim()) {
-      flushParagraph();
-      i += 1;
-      continue;
-    }
-    const heading = line.match(MD_HEADING);
-    if (heading) {
-      flushParagraph();
-      // Keep model headings below the page's own h1/h2 rather than letting a
-      // leading `#` outrank the surrounding panel titles.
-      const el = document.createElement(`h${Math.min(heading[1].length + 2, 6)}`);
-      appendInline(el, heading[2].trim());
-      nodes.push(el);
-      i += 1;
-      continue;
-    }
-    if (MD_RULE.test(line)) {
-      flushParagraph();
-      nodes.push(document.createElement("hr"));
-      i += 1;
-      continue;
-    }
-    if (MD_QUOTE.test(line)) {
-      flushParagraph();
-      const quote = document.createElement("blockquote");
-      const body = [];
-      while (i < lines.length && MD_QUOTE.test(lines[i])) {
-        body.push(lines[i].match(MD_QUOTE)[1]);
-        i += 1;
-      }
-      appendInline(quote, body.join("\n"));
-      nodes.push(quote);
-      continue;
-    }
-    const ordered = line.match(MD_OLIST);
-    if (ordered || MD_ULIST.test(line)) {
-      flushParagraph();
-      const list = document.createElement(ordered ? "ol" : "ul");
-      if (ordered && Number(ordered[1]) > 1) list.start = Number(ordered[1]);
-      while (i < lines.length) {
-        const item = lines[i].match(ordered ? MD_OLIST : MD_ULIST);
-        if (!item) break;
-        const li = document.createElement("li");
-        appendInline(li, ordered ? item[2] : item[1]);
-        list.appendChild(li);
-        i += 1;
-      }
-      nodes.push(list);
-      continue;
-    }
-    paragraph.push(line.trim());
-    i += 1;
-  }
-  flushParagraph();
-  return nodes;
-}
-
-export function appendInline(parent, text) {
-  // A fresh regex per call: the recursive calls below would otherwise share one
-  // global lastIndex, which a nested scan resets to 0 and the outer loop then
-  // rescans from the start forever.
-  const pattern =
-    /(`+)([\s\S]*?)\1|\*\*([\s\S]+?)\*\*|\*([\s\S]+?)\*|\[([^\]]+)\]\(([^)\s]+)\)|\n/g;
-  let last = 0;
-  let match;
-  while ((match = pattern.exec(text))) {
-    if (match.index > last) {
-      parent.appendChild(document.createTextNode(text.slice(last, match.index)));
-    }
-    last = pattern.lastIndex;
-    if (match[2] !== undefined) {
-      const code = document.createElement("code");
-      code.textContent = match[2].trim();
-      parent.appendChild(code);
-    } else if (match[3] !== undefined) {
-      const strong = document.createElement("strong");
-      appendInline(strong, match[3]);
-      parent.appendChild(strong);
-    } else if (match[4] !== undefined) {
-      const em = document.createElement("em");
-      appendInline(em, match[4]);
-      parent.appendChild(em);
-    } else if (match[5] !== undefined) {
-      const href = match[6];
-      if (MD_LINK.test(href)) {
-        const link = document.createElement("a");
-        link.href = href;
-        link.target = "_blank";
-        link.rel = "noopener noreferrer";
-        appendInline(link, match[5]);
-        parent.appendChild(link);
-      } else {
-        parent.appendChild(document.createTextNode(match[5]));
-      }
-    } else {
-      parent.appendChild(document.createElement("br"));
-    }
-  }
-  if (last < text.length) {
-    parent.appendChild(document.createTextNode(text.slice(last)));
-  }
 }
 
 /// Status lines and plan announcements form the ambient activity run that

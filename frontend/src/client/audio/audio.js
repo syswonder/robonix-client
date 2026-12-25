@@ -777,25 +777,30 @@ export function renderBridgeDeviceReadout(side, result, selectedId) {
   target.textContent = device ? device.name : t("OS default");
 }
 
-export async function refreshAudioRoute() {
+let audioRouteSeq = 0;
+
+export async function refreshAudioRoute(options = {}) {
   const refresh = maybe("refreshAudioRoute");
-  if (refresh?.disabled) return;
+  if (refresh?.disabled && !options.force) return;
   const settings = collectSettings();
   if (!settings.atlasEndpoint) return;
+  const seq = ++audioRouteSeq;
   if (refresh) refresh.disabled = true;
   try {
-  setText("audioRouteStatus", t("Discovering audio primitives from Atlas..."));
-  const route = await fetch("/api/audio-route/providers", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ settings }),
-  }).then((response) => response.json()).catch((error) => ({ error: String(error) }));
-  if (route.error) {
-    setText("audioRouteStatus", t("Audio route unavailable: {error}", { error: route.error }));
-    return;
-  }
+    setText("audioRouteStatus", t("Discovering audio primitives from Atlas..."));
+    const route = await fetch("/api/audio-route/providers", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ settings }),
+    }).then((response) => response.json()).catch((error) => ({ error: String(error) }));
+    if (seq !== audioRouteSeq) return;
+    if (route.error) {
+      state.audio.route = { ...state.audio.route, error: route.error };
+      setText("audioRouteStatus", t("Audio route unavailable: {error}", { error: route.error }));
+      return;
+    }
     setText("audioRouteStatus", "");
-  state.audio.route = { ...state.audio.route, ...route };
+    state.audio.route = { ...state.audio.route, ...route, error: "" };
   renderAudioRouteProviders(route);
     // Cards fetch devices per provider; defer them until the audio page is open.
     const tasks = [loadAudioRouteDevices("mic"), loadAudioRouteDevices("speaker")];

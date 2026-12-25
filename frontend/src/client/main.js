@@ -127,7 +127,12 @@ async function init() {
     },
   });
   bindAgentControls();
-  window.addEventListener('robonix:settings', () => refreshPilotRuntime({ force: true }));
+  window.addEventListener('robonix:settings', () => {
+    refreshPilotRuntime({ force: true });
+    refreshSystem();
+    refreshAudioRoute({ force: true });
+    refreshVoiceprintUsers();
+  });
   window.addEventListener('robonix:session-change', () => { state.pilotRuntime = null; refreshPilotRuntime({ force: true }); });
   restoreSessionListState();
   refreshVoiceprintUsers();

@@ -1,4 +1,4 @@
-import { checkAudioServer, renderAllPrimitiveCards, renderAudioLog } from "../audio/audio.js";
+import { checkAudioServer, refreshAudioRoute, renderAllPrimitiveCards, renderAudioLog } from "../audio/audio.js";
 import { refreshActivePlans } from "../chat/rtdl.js";
 import { $, maybe, t } from "./dom.js";
 import { state } from "./state.js";
@@ -129,7 +129,12 @@ export function activatePage(rawName) {
     checkAudioServer();
     renderAudioLog();
     const route = state.audio.route;
-    if (state.audio.cardsDirty && (route.micProviders?.length || route.speakerProviders?.length || route.bridgeProviders?.length)) {
+    const hasProviders = Boolean(
+      route.micProviders?.length || route.speakerProviders?.length || route.bridgeProviders?.length,
+    );
+    if (!hasProviders || route.error) {
+      refreshAudioRoute({ force: true });
+    } else if (state.audio.cardsDirty) {
       renderAllPrimitiveCards(route);
     }
   }
