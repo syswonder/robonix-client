@@ -17,12 +17,13 @@ def _result(
     summary: str,
     code: str = "",
     summary_params: dict[str, Any] | None = None,
+    detail_override: str = "",
 ) -> dict[str, Any]:
     # Only forward known diagnostics. Provider text may contain credentials or user input.
-    detail = summary.format(**(summary_params or {}))
-    if category == "vlm_timeout" and summary_params:
+    detail = detail_override or summary.format(**(summary_params or {}))
+    if not detail_override and category == "vlm_timeout" and summary_params:
         detail = f"open VLM chat stream: no response within {summary_params['seconds']}s"
-    elif summary_params and "status" in summary_params:
+    elif not detail_override and summary_params and "status" in summary_params:
         detail = f"open VLM chat stream: HTTP {summary_params['status']}"
     if code:
         detail = f"gRPC {code}: {detail}"
@@ -48,6 +49,30 @@ def classify_error_detail(detail: str, *, code: str = "") -> dict[str, Any]:
     http_match = _HTTP_STATUS_RE.search(clean)
     if http_match:
         lowered = lowered[:http_match.end()]
+    if any(marker in lowered for marker in (
+        "vlm output limit", "hit its output limit", "output length limit",
+    )):
+        return _result(
+            category="vlm_output_limit",
+            summary="The model hit its output limit while thinking",
+            code=upper_code,
+        )
+    if any(marker in lowered for marker in (
+        "vlm context window exceeded", "context length exceeded", "maximum context length",
+    )):
+        return _result(
+            category="vlm_context_limit",
+            summary="Conversation exceeded the model's context window",
+            code=upper_code,
+        )
+    if any(marker in lowered for marker in (
+        "not in pilot model catalog", "requires environment variable", "robonix_llm_catalog is not configured",
+    )):
+        return _result(
+            category="vlm_config",
+            summary="Selected model is unavailable",
+            code=upper_code,
+        )
     if any(marker in lowered for marker in (
         "truncated json response", "vlm stream chunk error", "vlm response incomplete",
     )):

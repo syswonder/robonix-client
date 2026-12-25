@@ -127,6 +127,7 @@ def build_text_task(
             context["expected_turn_id"] = expected_turn_id
     if attachments:
         context["attachments"] = attachments
+    _attach_runtime_context(context, settings)
     return pilot_pb2.Task(
         task_id=str(uuid.uuid4()),
         session_id=session_id,
@@ -239,6 +240,108 @@ async def abort_turn(settings: transport.ClientSettings) -> AsyncIterator[dict[s
                 yield {"type": "pilot_event", "event": pilot_event_to_dict(decode_submit_event(raw))}
 
 
+def build_pilot_control_task(
+    settings: transport.ClientSettings,
+    action: str,
+    *,
+    include_reset_nulls: bool = False,
+) -> Any:
+    session_id = settings.session_id or str(uuid.uuid4())
+    context: dict[str, Any] = {
+        "pilot_control": action,
+        "client": "robonix-client-gui",
+    }
+    if settings.user_id:
+        context["user_id"] = settings.user_id
+    _attach_runtime_context(context, settings, include_reset_nulls=include_reset_nulls)
+    return pilot_pb2.Task(
+        task_id=str(uuid.uuid4()),
+        session_id=session_id,
+        source=0,
+        text="",
+        audio_data=b"",
+        context_json=json.dumps(context, ensure_ascii=False),
+        timestamp_ms=transport._now_ms(),
+    )
+
+
+async def pilot_control_supported(settings: transport.ClientSettings) -> bool:
+    """Check whether Pilot advertises pilot_control_v1 via Atlas."""
+    if settings.liaison_endpoint and not settings.atlas_endpoint:
+        return True
+    try:
+        providers = await transport.query_atlas(settings.atlas_endpoint)
+    except Exception:
+        return False
+    for provider in providers:
+        for cap in getattr(provider, "capabilities", ()):
+            if cap.contract_id == "robonix/system/pilot" and "pilot_control_v1" in (getattr(cap, "description", "") or ""):
+                return True
+    return False
+
+
+async def inspect_pilot_runtime(
+    settings: transport.ClientSettings,
+    *,
+    apply_config: bool = False,
+    timeout: float = 8.0,
+) -> dict[str, Any]:
+    if not await pilot_control_supported(settings):
+        return {"ok": True, "supported": False, "meta": None}
+    action = "set_config" if apply_config else "inspect"
+    async with resolve_liaison(settings, CONTRACT_LIAISON_SUBMIT) as endpoint:
+        task = build_pilot_control_task(settings, action, include_reset_nulls=apply_config)
+        meta: dict[str, Any] | None = None
+        async with transport.stream_channel(endpoint) as channel:
+            call = channel.unary_stream(
+                "/robonix.contracts.RobonixSystemLiaisonSubmit/SubmitTask",
+                request_serializer=pilot_pb2.Task.SerializeToString,
+                response_deserializer=lambda raw: raw,
+            )
+            stream = call(task, timeout=timeout)
+            async for raw in stream:
+                decoded = pilot_event_to_dict(decode_submit_event(raw))
+                if decoded.get("kind") == "pilot_meta":
+                    meta = decoded.get("meta")
+        return {"ok": True, "supported": True, "meta": meta}
+
+
+async def compact_pilot_context(
+    settings: transport.ClientSettings,
+    timeout: float = 45.0,
+) -> dict[str, Any]:
+    if not await pilot_control_supported(settings):
+        return {"ok": False, "supported": False, "error": "Pilot does not support manual compaction"}
+    async with resolve_liaison(settings, CONTRACT_LIAISON_SUBMIT) as endpoint:
+        task = build_pilot_control_task(settings, "compact")
+        meta: dict[str, Any] | None = None
+        messages: list[str] = []
+        async with transport.stream_channel(endpoint) as channel:
+            call = channel.unary_stream(
+                "/robonix.contracts.RobonixSystemLiaisonSubmit/SubmitTask",
+                request_serializer=pilot_pb2.Task.SerializeToString,
+                response_deserializer=lambda raw: raw,
+            )
+            stream = call(task, timeout=timeout)
+            async for raw in stream:
+                decoded = pilot_event_to_dict(decode_submit_event(raw))
+                if decoded.get("kind") == "pilot_meta":
+                    meta = decoded.get("meta")
+                elif decoded.get("kind") == "status":
+                    msg = (decoded.get("status") or {}).get("message") or ""
+                    if msg.strip():
+                        messages.append(msg.strip())
+        final_msg = messages[-1] if messages else "Context compacted."
+        compacted = "already compact" not in final_msg.lower()
+        return {
+            "ok": True,
+            "supported": True,
+            "compacted": compacted,
+            "message": final_msg,
+            "meta": meta,
+        }
+
+
 async def end_session(
     settings: transport.ClientSettings,
     timeout: float = 10.0,
@@ -270,7 +373,7 @@ async def start_voice_session(
     expected_turn_id: str = "",
 ) -> AsyncIterator[dict[str, Any]]:
     async with resolve_liaison(settings, CONTRACT_LIAISON_VOICE) as endpoint:
-        context = build_voice_context(steer=steer, expected_turn_id=expected_turn_id)
+        context = build_voice_context(steer=steer, expected_turn_id=expected_turn_id, settings=settings)
         req = liaison_pb2.StartVoiceSession_Request(
             session_id=settings.session_id or str(uuid.uuid4()),
             client_user_id=settings.user_id,
@@ -351,7 +454,39 @@ async def finish_voice_capture(settings: transport.ClientSettings) -> dict[str, 
         return {"ok": resp.ok, "sessionId": resp.session_id, "detail": resp.detail}
 
 
-def build_voice_context(*, steer: bool = False, expected_turn_id: str = "") -> dict[str, Any]:
+def _attach_runtime_context(
+    context: dict[str, Any],
+    settings: transport.ClientSettings | None,
+    *,
+    include_reset_nulls: bool = False,
+) -> None:
+    context["pilot_telemetry"] = True
+    if settings is None:
+        return
+    if settings.model_id:
+        context["model_id"] = settings.model_id
+    elif include_reset_nulls:
+        context["model_id"] = ""
+    if settings.reasoning_effort:
+        context["reasoning_effort"] = settings.reasoning_effort
+    elif include_reset_nulls:
+        context["reasoning_effort"] = "auto"
+    if settings.temperature is not None:
+        context["temperature"] = settings.temperature
+    elif include_reset_nulls:
+        context["temperature"] = None
+    if settings.max_tokens is not None:
+        context["max_tokens"] = settings.max_tokens
+    elif include_reset_nulls:
+        context["max_tokens"] = None
+
+
+def build_voice_context(
+    *,
+    steer: bool = False,
+    expected_turn_id: str = "",
+    settings: transport.ClientSettings | None = None,
+) -> dict[str, Any]:
     context: dict[str, Any] = {
         "client": "robonix-client-gui",
         "interaction_mode": "steer" if steer else "voice",
@@ -361,6 +496,8 @@ def build_voice_context(*, steer: bool = False, expected_turn_id: str = "") -> d
         context["steer"] = True
         if expected_turn_id:
             context["expected_turn_id"] = expected_turn_id
+    if settings is not None:
+        _attach_runtime_context(context, settings)
     return context
 
 async def system_snapshot(atlas_endpoint: str) -> dict[str, Any]:

@@ -38,7 +38,9 @@ from .health_api import router as health_router
 from .interface_config import router as interface_config_router
 from .pilot_transport import (
     abort_turn,
+    compact_pilot_context,
     end_session,
+    inspect_pilot_runtime,
     list_active_plans,
     submit_text,
     system_snapshot,
@@ -294,6 +296,7 @@ PERSISTED_SETTING_KEYS = {
     "robotHost", "atlasPort", "gatewayUrl", "liaisonEndpoint", "userId", "recordSeconds",
     "language", "micNodeId", "micDeviceId", "speakerNodeId",
     "speakerDeviceId", "ttsNodeId", "enrollUserId", "enrollUserName",
+    "modelId", "reasoningEffort", "temperature", "maxTokens",
 }
 
 
@@ -454,6 +457,28 @@ async def system(atlas: str = Query(DEFAULT_ATLAS)) -> dict[str, Any]:
             "providers": [],
             "error": str(exc),
         }
+
+
+class PilotRuntimeRequest(ClientSettingsRequest):
+    applyConfig: bool = False
+
+
+@app.post("/api/pilot/runtime")
+async def pilot_runtime(req: PilotRuntimeRequest) -> dict[str, Any]:
+    try:
+        settings = ClientSettings.from_payload(req.settings)
+        return await inspect_pilot_runtime(settings, apply_config=req.applyConfig)
+    except Exception as exc:
+        return {"ok": False, "supported": False, "error": str(exc), "meta": None}
+
+
+@app.post("/api/pilot/compact")
+async def pilot_compact(req: ClientSettingsRequest) -> dict[str, Any]:
+    try:
+        settings = ClientSettings.from_payload(req.settings)
+        return await compact_pilot_context(settings)
+    except Exception as exc:
+        return {"ok": False, "supported": True, "error": str(exc), "meta": None}
 
 
 @app.post("/api/session/end")

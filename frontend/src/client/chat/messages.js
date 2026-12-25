@@ -1,4 +1,5 @@
 import { handleVoiceEvent, promptBridgeTakeover, stopActiveVoiceSession, syncVoiceControls } from "../audio/audio.js";
+import { handlePilotMeta, openModelSwitcher, quickTurnOffThinkingAndRetry } from "./agent_controls.js";
 import { capabilityLabel, openRtdlHistory, planCalls, refreshActivePlans, renderPlan, snapshotHasActiveTasks, taskIsActive } from "./rtdl.js";
 import { attachmentStore, persistCurrentConversation, schedulePersist, storedBlobKeys } from "./storage.js";
 import { $, clear, copyText, maybe, robonixMarkSvg, setButtonLabel, setTextAll, t } from "../core/dom.js";
@@ -112,7 +113,21 @@ function translatePilotStatus(raw) {
   const clean = String(raw || "").trim();
   if (!clean) return "";
   const stopInfo = parseStopRequestedStatus(clean);
-  return stopInfo ? stopInfo.text : t(clean);
+  if (stopInfo) return stopInfo.text;
+  const thinkSec = clean.match(/^Thinking\.\.\.\s*\((\d+)s\)$/i);
+  if (thinkSec) return t("Thinking... ({seconds}s)", { seconds: thinkSec[1] });
+  const compacted = clean.match(/^Context compacted:\s*(\S+)\s*(?:->|→)\s*(\S+)\s*tokens\s*\(saved\s*(\d+)%,\s*(\d+)\s*msgs folded\)$/i);
+  if (compacted) {
+    return t("Context compacted: {before} → {after} tokens (saved {pct}%, {evicted} msgs folded)", {
+      before: compacted[1],
+      after: compacted[2],
+      pct: compacted[3],
+      evicted: compacted[4],
+    });
+  }
+  const compacting = clean.match(/^Compacting conversation context\s*\(([^)]+)\)\.\.\.$/i);
+  if (compacting) return t("Compacting conversation context ({detail})...", { detail: compacting[1] });
+  return t(clean);
 }
 
 const COMPOSITE_ROLLUP_RE = /^RTDL\s+\w+\s+op_id=\S+\s+failed because one or more child nodes failed(?::\s*.*)?$/i;
@@ -181,7 +196,17 @@ const TRANSIENT_PILOT_STATUSES = new Set([
 function isTransientPilotStatus(raw) {
   const clean = String(raw || "").trim();
   if (!clean) return false;
-  return TRANSIENT_PILOT_STATUSES.has(clean) || /^stop requested for this session;/i.test(clean);
+  return (
+    TRANSIENT_PILOT_STATUSES.has(clean)
+    || /^stop requested for this session;/i.test(clean)
+    || /^Thinking\.\.\./i.test(clean)
+    || /^Compacting conversation context/i.test(clean)
+    || /Retry \d+\/\d+ in \d+s/i.test(clean)
+    || /Retrying with reasoning_effort=/i.test(clean)
+    || /Requesting a (?:correction|more concise plan)/i.test(clean)
+    || /^Stream interrupted during thinking/i.test(clean)
+    || /^Context window limit reached/i.test(clean)
+  );
 }
 
 /// Drop transient handshake/heartbeat notices ("Submitted...", "Connected...",
@@ -331,6 +356,7 @@ export async function dispatchTask(text, attachments = []) {
   // when this message steers a task that is already running.
   state.turnReplied = false;
   state.lastTaskStatusKey = "";
+  if (text) state.lastUserPrompt = text;
   const display = text || attachments.map((item) => item.name).join(", ");
   addMessage("user", display, wasBusy ? t("added to running task") : (attachments.length ? t("{count} image", { count: attachments.length }) : ""), attachments);
   upsertTransientStatus(
@@ -494,6 +520,10 @@ export function wireStream(socket, done, voiceSocket = null, eventOptions = {}) 
     }
     if (payload.type === "pilot_event") {
       const item = payload.event;
+      if (item.kind === "pilot_meta") {
+        handlePilotMeta(item.meta);
+        return;
+      }
       if (item.kind === "text_chunk") socket.robonixPartial = true;
       if (item.kind === "task_state") {
         socket.robonixRunning = snapshotHasActiveTasks(item.taskState);
@@ -1668,6 +1698,28 @@ export function renderMessageElement(message) {
       row.appendChild(actions);
     }
     el.appendChild(row);
+    if (["vlm_output_limit", "vlm_incomplete", "vlm_timeout", "vlm_http", "vlm_context_limit", "vlm_config"].includes(message.errorCategory || "")) {
+      const quickBar = document.createElement("div");
+      quickBar.className = "error-recovery-bar";
+      if (["vlm_output_limit", "vlm_incomplete", "vlm_timeout"].includes(message.errorCategory || "") && state.lastUserPrompt) {
+        const retryBtn = document.createElement("button");
+        retryBtn.type = "button";
+        retryBtn.className = "error-recovery-btn";
+        retryBtn.textContent = t("Turn off Thinking & Retry");
+        retryBtn.addEventListener("click", () => quickTurnOffThinkingAndRetry());
+        quickBar.appendChild(retryBtn);
+      }
+      const switchBtn = document.createElement("button");
+      switchBtn.type = "button";
+      switchBtn.className = "error-recovery-btn secondary";
+      switchBtn.textContent = t("Switch Model");
+      switchBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        openModelSwitcher();
+      });
+      quickBar.appendChild(switchBtn);
+      el.appendChild(quickBar);
+    }
     if (detailPanel) el.appendChild(detailPanel);
   } else {
     el.appendChild(document.createTextNode(message.text));

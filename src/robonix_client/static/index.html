@@ -359,6 +359,77 @@
                     </svg>
                       <span class="btn-label" data-i18n="Stop task">Stop task</span>
                     </button>
+                  <span class="composer-divider" aria-hidden="true"></span>
+                  <div class="composer-agent-controls" id="composerAgentControls">
+                    <div class="composer-pill-wrap">
+                      <button class="composer-pill model-pill" type="button" id="pilotModelTrigger"
+                        aria-haspopup="true" aria-expanded="false"
+                        title="Switch active LLM model" data-i18n-title="Switch active LLM model">
+                        <span class="model-brand-icon" id="pilotModelBrandIcon" aria-hidden="true"></span>
+                        <span class="composer-pill-text" id="pilotModelLabel" data-i18n="Default model">Default model</span>
+                        <svg class="composer-caret" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                          stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <polyline points="6 9 12 15 18 9" />
+                        </svg>
+                      </button>
+                      <div class="composer-popover model-popover" id="pilotModelPopover" role="dialog" hidden></div>
+                    </div>
+
+                    <div class="composer-pill-wrap">
+                      <button class="composer-pill thinking-pill" type="button" id="thinkingTrigger"
+                        aria-haspopup="true" aria-expanded="false"
+                        title="Adjust model thinking / reasoning effort" data-i18n-title="Adjust model thinking / reasoning effort">
+                        <svg class="thinking-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                          stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M12 3l1.9 5.6L19.5 10.5l-5.6 1.9L12 18l-1.9-5.6-5.6-1.9 5.6-1.9L12 3z" />
+                        </svg>
+                        <span class="composer-pill-text" id="thinkingLabel">Thinking: Auto</span>
+                        <svg class="composer-caret" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                          stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <polyline points="6 9 12 15 18 9" />
+                        </svg>
+                      </button>
+                      <select id="reasoningEffortSelect" hidden aria-hidden="true" tabindex="-1">
+                        <option value="">Auto</option>
+                        <option value="none">Off</option>
+                        <option value="low">Low</option>
+                        <option value="medium">Medium</option>
+                        <option value="high">High</option>
+                      </select>
+                      <div class="composer-popover thinking-popover" id="thinkingPopover" role="dialog" hidden></div>
+                    </div>
+                  </div>
+
+                  <div class="composer-right-controls">
+                    <div class="composer-ambient-group">
+                      <div class="composer-pill-wrap">
+                        <button class="composer-ghost-metric context-pill" type="button" id="contextMeterTrigger"
+                          aria-haspopup="true" aria-expanded="false"
+                          title="Context window usage and compaction" data-i18n-title="Context window usage and compaction">
+                          <svg class="context-ring" width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+                            <circle class="context-ring-track" cx="7" cy="7" r="5.2" fill="none" stroke-width="1.8" />
+                            <circle class="context-ring-progress" id="contextRingProgress" cx="7" cy="7" r="5.2" fill="none" stroke-width="1.8"
+                              stroke-linecap="round" transform="rotate(-90 7 7)" />
+                          </svg>
+                          <span class="composer-metric-text" id="contextMeterPct">0%</span>
+                        </button>
+                        <div class="composer-popover context-popover" id="contextPopover" role="dialog" hidden></div>
+                      </div>
+
+                      <span class="composer-divider subtle" aria-hidden="true"></span>
+
+                      <div class="composer-pill-wrap">
+                        <button class="composer-ghost-metric telemetry-pill" type="button" id="telemetryTrigger"
+                          aria-haspopup="true" aria-expanded="false"
+                          title="Live output speed, latency, cache hit rate & parameters"
+                          data-i18n-title="Live output speed, latency, cache hit rate & parameters">
+                          <span class="health-dot stable" id="telemetryDot" aria-hidden="true"></span>
+                          <span class="composer-metric-text" id="telemetryLabel" data-i18n="Metrics">Metrics</span>
+                        </button>
+                        <div class="composer-popover telemetry-popover" id="telemetryPopover" role="dialog" hidden></div>
+                      </div>
+                    </div>
+
                   <button class="send-button" type="submit" id="sendButton" title="Send task (Enter)"
                     data-i18n-title="Send task (Enter)">
                     <svg class="btn-icon send-icon" width="14" height="14" viewBox="0 0 24 24" fill="none"
@@ -375,6 +446,7 @@
                     </svg>
                       <span class="btn-label" data-i18n="Send">Send</span>
                     </button>
+                  </div>
                   </div>
                 </form>
               </div>
