@@ -4586,11 +4586,18 @@ body.session-dialog-open {
 }
 
 /* ── Agent Runtime Controls, Context Popup & Live Telemetry ────────────────── */
+.composer {
+  container-type: inline-size;
+  container-name: composer;
+}
+
 .composer-row {
   position: relative;
   display: flex;
   align-items: center;
+  flex-wrap: nowrap;
   gap: 6px;
+  min-width: 0;
 }
 
 .composer-row .tool-button,
@@ -4598,6 +4605,7 @@ body.session-dialog-open {
 .composer-row .danger-button {
   height: 32px;
   min-height: 32px;
+  flex-shrink: 0;
 }
 
 .composer-divider {
@@ -4614,16 +4622,13 @@ body.session-dialog-open {
   margin: 0 1px;
 }
 
-.composer {
-  container-type: inline-size;
-}
-
 /* Tier 1: Primary interactive agent controls (Model + Thinking) */
 .composer-agent-controls {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  flex: 1 1 auto;
   min-width: 0;
   max-width: 100%;
 }
@@ -4634,24 +4639,31 @@ body.session-dialog-open {
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 8px;
-  flex-wrap: wrap;
+  gap: 6px;
+  flex-wrap: nowrap;
+  flex: 0 0 auto;
   min-width: 0;
-  max-width: 100%;
 }
 
 .composer-ambient-group {
   display: inline-flex;
   align-items: center;
   gap: 2px;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
   min-width: 0;
-  max-width: 100%;
 }
 
 .composer-pill-wrap {
   position: relative;
   display: inline-flex;
   align-items: center;
+  min-width: 0;
+}
+
+.composer-pill-wrap:first-child {
+  flex: 0 1 auto;
+  min-width: 0;
 }
 
 .composer-pill {
@@ -4669,6 +4681,8 @@ body.session-dialog-open {
   gap: 6px;
   cursor: pointer;
   white-space: nowrap;
+  min-width: 0;
+  max-width: 100%;
   transition: border-color 0.14s ease, color 0.14s ease, background-color 0.14s ease;
 }
 
@@ -5269,31 +5283,130 @@ body.session-dialog-open {
   color: var(--muted);
 }
 
-@container (max-width: 600px) {
-  .composer-divider {
+/* Active task (STOP TASK + Steer) takes extra horizontal space: keep mic compact */
+.composer.steer-active .voice-inline .btn-label {
+  display: none;
+}
+
+.composer.steer-active .voice-inline {
+  width: 32px;
+  min-width: 32px;
+  padding: 0;
+  justify-content: center;
+}
+
+/* Medium composer (e.g., 1440px laptop with Display Panel open): stay strictly 1 row */
+@container composer (max-width: 780px) {
+  .composer-row {
+    gap: 5px;
+  }
+  .composer-row .voice-inline .btn-label {
     display: none;
+  }
+  .composer-row .voice-inline {
+    width: 32px;
+    min-width: 32px;
+    padding: 0;
+    justify-content: center;
+  }
+  .composer-divider {
+    margin: 0 1px;
   }
   .composer-pill {
     padding: 0 8px;
     gap: 5px;
   }
   .composer-pill-text {
-    max-width: 108px;
+    max-width: 124px;
+  }
+  .composer-ghost-metric {
+    padding: 0 5px;
+    gap: 4px;
+    font-size: 11px;
+  }
+  .composer-row .send-button,
+  .composer-row .stop-button {
+    padding: 0 10px;
+  }
+  /* When STOP TASK is also visible in medium width, compact telemetry text so model & thinking stay legible */
+  .composer.steer-active .composer-divider {
+    display: none;
+  }
+  .composer.steer-active .composer-ghost-metric.telemetry-pill .composer-metric-text {
+    display: none;
+  }
+  .composer.steer-active .composer-ghost-metric.telemetry-pill {
+    width: 24px;
+    padding: 0;
+    justify-content: center;
+  }
+  .composer.steer-active .stop-button {
+    padding: 0 9px;
+    font-size: 11.5px;
+  }
+}
+
+/* Narrow desktop split or Display Panel open + STOP TASK active: stay 1 clean row */
+@container composer (max-width: 600px) {
+  .composer-divider {
+    display: none;
+  }
+  .composer-pill-text {
+    max-width: 92px;
+  }
+  .composer-ghost-metric.telemetry-pill .composer-metric-text {
+    display: none;
+  }
+  .composer-ghost-metric.telemetry-pill {
+    width: 26px;
+    padding: 0;
+    justify-content: center;
+  }
+  .composer-row .stop-button .btn-label {
+    display: none;
+  }
+  .composer-row .stop-button {
+    width: 32px;
+    min-width: 32px;
+    padding: 0;
+    justify-content: center;
+  }
+}
+
+/* Mobile / ultra-narrow (<430px): intentional, aligned 2-row deck */
+@container composer (max-width: 430px) {
+  .composer-row {
+    flex-wrap: wrap;
+    row-gap: 7px;
+  }
+  .composer-agent-controls {
+    flex: 1 1 auto;
   }
   .composer-right-controls {
     width: 100%;
-    justify-content: space-between;
     margin-left: 0;
+    padding-top: 6px;
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
+    justify-content: space-between;
+  }
+  .composer-ghost-metric.telemetry-pill .composer-metric-text {
+    display: inline;
+  }
+  .composer-ghost-metric.telemetry-pill {
+    width: auto;
+    padding: 0 6px;
+  }
+  .composer-row .stop-button .btn-label {
+    display: inline;
+  }
+  .composer-row .stop-button {
+    width: auto;
+    padding: 0 10px;
   }
 }
 
 @media (max-width: 720px) {
   .composer-divider {
     display: none;
-  }
-  .composer-right-controls {
-    width: 100%;
-    justify-content: space-between;
-    margin-left: 0;
   }
 }
