@@ -1,5 +1,5 @@
 import { applyAudioRoute, checkAudioServer, connectReverseAudio, enrollVoice, finishVoiceCapture, refreshAudioRoute, refreshHandsfree, refreshReverseBridge, refreshVoiceFinishSupport, refreshVoiceprintUsers, renderDeviceHint, renderHandsfree, rerenderAudioRouteForLanguage, selectedBridgeProvider, startAudioServer, startVoice, syncVoiceControls, testMicrophone, testSpeaker, toggleHandsfree } from "./audio/audio.js";
-import { bindAgentControls, refreshPilotRuntime, registerAgentControlCallbacks } from "./chat/agent_controls.js";
+import { bindAgentControls, refreshPilotRuntime, registerAgentControlCallbacks, handleSessionChange } from "./chat/agent_controls.js";
 import { addStatusLine, addTimeline, autoGrowInput, completeStopState, handlePilotEvent, renderMessages, renderTimeline, sendTask, setBusy, stopCurrentTask, updatePlanRecordResult, upsertPlanRecord } from "./chat/messages.js";
 import { closeActiveRtdl, closeNodeDetail, closeRtdlHistory, currentExecutionContext, detailSelections, executionSummaries, openActiveRtdl, openRtdlHistory, pickRunningIndex, refreshActivePlans, renderActivePlans, renderExecutionDetail, renderGoalPanel, renderHistoryExecutionDetail, renderPlan, renderSavedPlans, selectTask, setSidebarView } from "./chat/rtdl.js";
 import { bindSessionDialog, clearHistory, closeSessionDialog, flushPersist, loadConversations, newSession, openConversation, persistCurrentConversation, rememberLastSession, renameConversation, renderHistory, renderSessionChip, restoreLastSession, restoreSessionListState, toggleSessionList } from "./chat/storage.js";
@@ -133,7 +133,7 @@ async function init() {
     refreshAudioRoute({ force: true });
     refreshVoiceprintUsers();
   });
-  window.addEventListener('robonix:session-change', () => { state.pilotRuntime = null; refreshPilotRuntime({ force: true }); });
+  window.addEventListener('robonix:session-change', (event) => { handleSessionChange(event?.detail?.sessionId ?? state.sessionId); });
   restoreSessionListState();
   refreshVoiceprintUsers();
   bindStudioControls();

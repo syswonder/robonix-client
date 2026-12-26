@@ -87,3 +87,49 @@ def test_error_utils_classifies_output_limit_and_context_window():
         "catalog model 'foo' requires environment variable FOO_KEY", code="INVALID_ARGUMENT"
     )
     assert cfg_err["category"] == "vlm_config"
+def test_pilot_runtime_endpoint_treats_deadline_exceeded_as_transient(monkeypatch):
+    from fastapi.testclient import TestClient
+    from robonix_client import app as client_app
+
+    async def boom(*_args, **_kwargs):
+        raise RuntimeError("DEADLINE_EXCEEDED")
+
+    monkeypatch.setattr(client_app, "inspect_pilot_runtime", boom)
+    with TestClient(client_app.app) as client:
+        resp = client.post("/api/pilot/runtime", json={"settings": {"sessionId": "sess-timeout"}, "applyConfig": False})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["ok"] is False
+    assert body["supported"] is None
+    assert body["transient"] is True
+    assert "DEADLINE_EXCEEDED" in body["error"]
+
+
+def test_pilot_control_supported_distinguishes_transient_offline_from_unsupported(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    async def atlas_down(_endpoint):
+        raise RuntimeError("atlas unreachable")
+
+    monkeypatch.setattr(transport, "query_atlas", atlas_down)
+    settings = transport.ClientSettings(atlas_endpoint="127.0.0.1:50051")
+    assert asyncio.run(pilot_transport.pilot_control_supported(settings)) is None
+
+    async def no_pilot(_endpoint):
+        return [SimpleNamespace(capabilities=[SimpleNamespace(contract_id="robonix/service/map", description="")])]
+
+    monkeypatch.setattr(transport, "query_atlas", no_pilot)
+    assert asyncio.run(pilot_transport.pilot_control_supported(settings)) is None
+
+    async def old_pilot(_endpoint):
+        return [SimpleNamespace(capabilities=[SimpleNamespace(contract_id="robonix/system/pilot", description="legacy")])]
+
+    monkeypatch.setattr(transport, "query_atlas", old_pilot)
+    assert asyncio.run(pilot_transport.pilot_control_supported(settings)) is False
+
+    async def new_pilot(_endpoint):
+        return [SimpleNamespace(capabilities=[SimpleNamespace(contract_id="robonix/system/pilot", description="pilot_control_v1")])]
+
+    monkeypatch.setattr(transport, "query_atlas", new_pilot)
+    assert asyncio.run(pilot_transport.pilot_control_supported(settings)) is True

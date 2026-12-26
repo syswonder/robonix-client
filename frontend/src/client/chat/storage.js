@@ -504,7 +504,7 @@ export function newSession() {
   state.nodeStates = {};
   state.activeAgentId = null;
   renderSessionChip();
-  window.dispatchEvent(new CustomEvent('robonix:session-change'));
+  window.dispatchEvent(new CustomEvent('robonix:session-change', { detail: { sessionId: state.sessionId } }));
   // Pilot keys conversation history by session id, so a fresh id is what
   // actually drops the old turns from the next prompt.
   addTimeline("status", t("new session {id}", { id: state.sessionId.slice(0, 8) }));
@@ -594,7 +594,6 @@ export function persistCurrentConversation(titleHint = "", force = false) {
   const title = uniqueConversationTitle(baseTitle, state.sessionId);
   state.sessionTitle = title;
   renderSessionChip();
-  window.dispatchEvent(new CustomEvent('robonix:session-change'));
 
   const conversation = {
     id: state.sessionId,
@@ -859,7 +858,6 @@ export function commitConversationRename(sessionId, rawTitle) {
     state.sessionTitle = title;
     state.customTitle = true;
     renderSessionChip();
-  window.dispatchEvent(new CustomEvent('robonix:session-change'));
   }
   const conversation = state.history.find((item) => item.id === sessionId);
   if (conversation) {
@@ -899,7 +897,7 @@ export function deleteConversation(sessionId) {
     state.nodeStates = {};
     state.activeAgentId = null;
     renderSessionChip();
-  window.dispatchEvent(new CustomEvent('robonix:session-change'));
+  window.dispatchEvent(new CustomEvent('robonix:session-change', { detail: { sessionId: state.sessionId } }));
     renderMessages();
     renderTimeline();
     renderPlan();
@@ -935,7 +933,7 @@ export function performClearHistory() {
   state.nodeStates = {};
   state.activeAgentId = null;
   renderSessionChip();
-  window.dispatchEvent(new CustomEvent('robonix:session-change'));
+  window.dispatchEvent(new CustomEvent('robonix:session-change', { detail: { sessionId: state.sessionId } }));
   renderMessages();
   renderTimeline();
   renderPlan();
@@ -977,7 +975,7 @@ export function openConversation(sessionId) {
   state.followLatestTask = conversation.followLatestTask !== false;
   state.activeAgentId = null;
   renderSessionChip();
-  window.dispatchEvent(new CustomEvent('robonix:session-change'));
+  window.dispatchEvent(new CustomEvent('robonix:session-change', { detail: { sessionId: state.sessionId } }));
   $("taskInput").value = "";
   autoGrowInput();
   renderMessages();

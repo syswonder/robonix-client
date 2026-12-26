@@ -265,19 +265,26 @@ def build_pilot_control_task(
     )
 
 
-async def pilot_control_supported(settings: transport.ClientSettings) -> bool:
-    """Check whether Pilot advertises pilot_control_v1 via Atlas."""
+async def pilot_control_supported(settings: transport.ClientSettings) -> bool | None:
+    """Check whether Pilot advertises pilot_control_v1 via Atlas.
+
+    Returns True if supported, False if Pilot is registered without pilot_control_v1,
+    or None if Atlas is unreachable or Pilot is not registered yet (transient).
+    """
     if settings.liaison_endpoint and not settings.atlas_endpoint:
         return True
     try:
         providers = await transport.query_atlas(settings.atlas_endpoint)
     except Exception:
-        return False
+        return None
+    saw_pilot = False
     for provider in providers:
         for cap in getattr(provider, "capabilities", ()):
-            if cap.contract_id == "robonix/system/pilot" and "pilot_control_v1" in (getattr(cap, "description", "") or ""):
-                return True
-    return False
+            if cap.contract_id == "robonix/system/pilot":
+                saw_pilot = True
+                if "pilot_control_v1" in (getattr(cap, "description", "") or ""):
+                    return True
+    return False if saw_pilot else None
 
 
 async def inspect_pilot_runtime(
@@ -286,8 +293,11 @@ async def inspect_pilot_runtime(
     apply_config: bool = False,
     timeout: float = 8.0,
 ) -> dict[str, Any]:
-    if not await pilot_control_supported(settings):
+    supported = await pilot_control_supported(settings)
+    if supported is False:
         return {"ok": True, "supported": False, "meta": None}
+    if supported is None:
+        return {"ok": False, "supported": None, "transient": True, "error": "Pilot runtime temporarily unavailable", "meta": None}
     action = "set_config" if apply_config else "inspect"
     async with resolve_liaison(settings, CONTRACT_LIAISON_SUBMIT) as endpoint:
         task = build_pilot_control_task(settings, action, include_reset_nulls=apply_config)
@@ -310,8 +320,11 @@ async def compact_pilot_context(
     settings: transport.ClientSettings,
     timeout: float = 45.0,
 ) -> dict[str, Any]:
-    if not await pilot_control_supported(settings):
+    supported = await pilot_control_supported(settings)
+    if supported is False:
         return {"ok": False, "supported": False, "error": "Pilot does not support manual compaction"}
+    if supported is None:
+        return {"ok": False, "supported": None, "transient": True, "error": "Pilot is temporarily unavailable"}
     async with resolve_liaison(settings, CONTRACT_LIAISON_SUBMIT) as endpoint:
         task = build_pilot_control_task(settings, "compact")
         meta: dict[str, Any] | None = None

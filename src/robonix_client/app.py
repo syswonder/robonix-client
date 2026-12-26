@@ -469,7 +469,7 @@ async def pilot_runtime(req: PilotRuntimeRequest) -> dict[str, Any]:
         settings = ClientSettings.from_payload(req.settings)
         return await inspect_pilot_runtime(settings, apply_config=req.applyConfig)
     except Exception as exc:
-        return {"ok": False, "supported": False, "error": str(exc), "meta": None}
+        return {"ok": False, "supported": None, "transient": True, "error": str(exc), "meta": None}
 
 
 @app.post("/api/pilot/compact")

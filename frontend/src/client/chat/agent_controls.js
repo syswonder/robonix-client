@@ -38,6 +38,9 @@ const RING_CIRCUMFERENCE = 2 * Math.PI * 5.2;
 let openPopover = ""; // "" | "model" | "thinking" | "context" | "telemetry"
 let runtimeFetchInFlight = false;
 let lastRuntimeKey = "";
+let lastPilotSessionId = "";
+let runtimeGeneration = 0;
+let metaEpoch = 0;
 let onCompactionNotice = null;
 let onRetryWithoutThinking = null;
 
@@ -131,8 +134,24 @@ export function quickTurnOffThinkingAndRetry() {
   }
 }
 
+export function handleSessionChange(nextSessionId = state.sessionId) {
+  const nextId = String(nextSessionId || "");
+  if (nextId && nextId === lastPilotSessionId) return;
+  lastPilotSessionId = nextId;
+  runtimeGeneration += 1;
+  metaEpoch += 1;
+  lastRuntimeKey = "";
+  state.pilotRuntime = null;
+  state.compacting = false;
+  renderAgentControls();
+  refreshPilotRuntime({ force: true });
+}
+
 export function handlePilotMeta(meta) {
   if (!meta || typeof meta !== "object") return;
+  const activeSession = String(state.activePilotSessionId || state.sessionId || "");
+  if (activeSession) lastPilotSessionId = activeSession;
+  metaEpoch += 1;
   state.pilotRuntime = meta;
   state.pilotRuntimeSupported = true;
   if (meta.context?.compaction_state === "compacting") {
@@ -145,9 +164,13 @@ export function handlePilotMeta(meta) {
 
 export async function refreshPilotRuntime({ applyConfig = false, force = false } = {}) {
   const settings = collectSettings();
-  const key = `${settings.atlasEndpoint}|${settings.liaisonEndpoint}|${settings.sessionId}|${settings.modelId || ""}|${settings.reasoningEffort || ""}|${settings.temperature ?? ""}|${settings.maxTokens ?? ""}`;
+  const reqSessionId = String(settings.sessionId || "");
+  if (reqSessionId && !lastPilotSessionId) lastPilotSessionId = reqSessionId;
+  const key = `${settings.atlasEndpoint}|${settings.liaisonEndpoint}|${reqSessionId}|${settings.modelId || ""}|${settings.reasoningEffort || ""}|${settings.temperature ?? ""}|${settings.maxTokens ?? ""}`;
   if (!force && !applyConfig && key === lastRuntimeKey && state.pilotRuntime) return;
   if (runtimeFetchInFlight && !applyConfig) return;
+  const reqGeneration = runtimeGeneration;
+  const reqMetaEpoch = metaEpoch;
   runtimeFetchInFlight = true;
   try {
     const res = await fetch("/api/pilot/runtime", {
@@ -156,17 +179,31 @@ export async function refreshPilotRuntime({ applyConfig = false, force = false }
       body: JSON.stringify({ settings, applyConfig }),
     });
     const data = await res.json().catch(() => ({}));
+    // Ignore stale responses if the user switched sessions while inspect was in flight.
+    if (reqGeneration !== runtimeGeneration || String(collectSettings().sessionId || "") !== reqSessionId) {
+      return;
+    }
     if (data && data.supported && data.meta) {
       lastRuntimeKey = key;
       state.pilotRuntimeSupported = true;
-      state.pilotRuntime = data.meta;
+      if (applyConfig || reqMetaEpoch === metaEpoch || !state.pilotRuntime) {
+        state.pilotRuntime = data.meta;
+      } else if (
+        Array.isArray(data.meta.available_models)
+        && data.meta.available_models.length > 0
+        && (!Array.isArray(state.pilotRuntime.available_models) || state.pilotRuntime.available_models.length === 0)
+      ) {
+        state.pilotRuntime = { ...state.pilotRuntime, available_models: data.meta.available_models };
+      }
       renderAgentControls();
-    } else if (data && data.supported === false) {
-      state.pilotRuntimeSupported = false;
-      renderAgentControls();
+    } else if (data && data.supported === false && data.ok !== false) {
+      if (!state.pilotRuntime) {
+        state.pilotRuntimeSupported = false;
+        renderAgentControls();
+      }
     }
   } catch (_) {
-    // Non-fatal: Pilot may be offline until connected.
+    // Non-fatal: keep last known runtime metadata across transient errors.
   } finally {
     runtimeFetchInFlight = false;
   }
@@ -418,13 +455,17 @@ function renderContextTriggerAndPopover() {
   const win = ctx?.window_tokens || null;
   const compacting = Boolean(state.compacting || ctx?.compaction_state === "compacting");
 
+  const usageKnown = Boolean(ctx) && ((pct !== null && Boolean(win)) || used > 0);
   if (trigger) {
     trigger.classList.toggle("compacting", compacting);
+    trigger.classList.toggle("unavailable", !compacting && !usageKnown);
     trigger.classList.toggle("warn", !compacting && pct !== null && pct >= 65 && pct < 85);
     trigger.classList.toggle("danger", !compacting && pct !== null && pct >= 85);
     trigger.title = win
       ? `${t("Context Window")}: ${formatTokensShort(used)} / ${formatTokensShort(win)} (${(pct ?? 0).toFixed(1)}%)`
-      : t("Context window usage and compaction");
+      : usageKnown
+        ? `${t("Context Window")}: ${formatTokensShort(used)} ${t("tokens")}`
+        : t("Context usage unavailable");
   }
   if (pctEl) {
     if (compacting) {
@@ -434,7 +475,7 @@ function renderContextTriggerAndPopover() {
     } else if (used > 0) {
       pctEl.textContent = `${formatTokensShort(used)}`;
     } else {
-      pctEl.textContent = "0%";
+      pctEl.textContent = "—";
     }
   }
   if (ringEl) {
@@ -464,8 +505,10 @@ function renderContextTriggerAndPopover() {
   totalBadge.className = "context-total-badge";
   if (win) {
     totalBadge.textContent = `${formatTokensShort(used)} / ${formatTokensShort(win)} (${(pct ?? 0).toFixed(1)}%)`;
-  } else {
+  } else if (usageKnown) {
     totalBadge.textContent = `${formatTokensShort(used)} ${t("tokens")}`;
+  } else {
+    totalBadge.textContent = t("Unavailable");
   }
   header.append(titleWrap, totalBadge);
   pop.appendChild(header);
