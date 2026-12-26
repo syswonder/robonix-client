@@ -27,6 +27,13 @@ module.exports = defineConfig({
     },
     {
       name: "mobile",
+      // Only run specs that exercise touch, drawer, or narrow-viewport layouts.
+      testMatch: [
+        "control_hud.spec.js",
+        "chat_errors.spec.js",
+        "theme.spec.js",
+        "vitals.spec.js",
+      ],
       use: {
         ...devices["iPhone 13"],
         browserName: "chromium",
