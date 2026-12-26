@@ -5,6 +5,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 
 const BACKGROUND = 0x07080c;
+const BACKGROUND_LIGHT = 0xf1f4f9;
 const MAX_POINTS = 400000;
 const TRAIL_LIMIT = 3000;
 const DEFAULT_OFFSET = new THREE.Vector3(-0.45, 1.15, -0.55).normalize().multiplyScalar(22);
@@ -13,28 +14,46 @@ const HEIGHT_STOPS = [
   [new THREE.Color(0xa3e635), 0.55], [new THREE.Color(0xfbbf24), 0.8],
   [new THREE.Color(0xfb7185), 1],
 ];
+const HEIGHT_STOPS_LIGHT = [
+  [new THREE.Color(0x2563eb), 0], [new THREE.Color(0x0891b2), 0.3],
+  [new THREE.Color(0x16a34a), 0.55], [new THREE.Color(0xd97706), 0.8],
+  [new THREE.Color(0xe11d48), 1],
+];
 const SCAN_COLOR = new THREE.Color(0x5eead4);
+const SCAN_COLOR_LIGHT = new THREE.Color(0x0d9488);
 const POSE_COLOR = 0xaa7bec;
+const POSE_COLOR_LIGHT = 0x7c3aed;
 const OBJECT_COLOR = 0xfbbf24;
+const OBJECT_COLOR_LIGHT = 0xd97706;
 const REGION_COLOR = 0x818cf8;
+const REGION_COLOR_LIGHT = 0x4f46e5;
 const LABEL_FONT = '600 28px "DM Sans", "Noto Sans CJK SC", ui-sans-serif, system-ui, -apple-system, sans-serif';
+
+function isLightTheme() {
+  return Boolean(
+    window.RobonixTheme?.isLight?.() ||
+      document.documentElement?.getAttribute("data-theme") === "light",
+  );
+}
 
 /// ROS is x forward, y left, z up; the scene is y up, so z = -ros.y.
 const toScene = (x, y, z = 0) => new THREE.Vector3(x, z, -y);
 
-function heightColor(ratio, target) {
+function heightColor(ratio, target, light = isLightTheme()) {
+  const stops = light ? HEIGHT_STOPS_LIGHT : HEIGHT_STOPS;
   const clamped = Math.min(1, Math.max(0, ratio));
-  for (let index = 0; index < HEIGHT_STOPS.length - 1; index += 1) {
-    const [left, leftAt] = HEIGHT_STOPS[index];
-    const [right, rightAt] = HEIGHT_STOPS[index + 1];
+  for (let index = 0; index < stops.length - 1; index += 1) {
+    const [left, leftAt] = stops[index];
+    const [right, rightAt] = stops[index + 1];
     if (clamped <= rightAt) {
       return target.copy(left).lerp(right, rightAt === leftAt ? 0 : (clamped - leftAt) / (rightAt - leftAt));
     }
   }
-  return target.copy(HEIGHT_STOPS[HEIGHT_STOPS.length - 1][0]);
+  return target.copy(stops[stops.length - 1][0]);
 }
 
 function makeLabel(text, color) {
+  const light = isLightTheme();
   const canvas = document.createElement("canvas");
   const context = canvas.getContext("2d");
   context.font = LABEL_FONT;
@@ -44,8 +63,8 @@ function makeLabel(text, color) {
   canvas.height = height;
   context.font = LABEL_FONT;
   context.textBaseline = "middle";
-  context.fillStyle = "rgba(10, 14, 22, 0.68)";
-  context.strokeStyle = "rgba(255, 255, 255, 0.12)";
+  context.fillStyle = light ? "rgba(255, 255, 255, 0.92)" : "rgba(10, 14, 22, 0.68)";
+  context.strokeStyle = light ? "rgba(15, 23, 42, 0.16)" : "rgba(255, 255, 255, 0.12)";
   context.lineWidth = 2;
   context.beginPath();
   context.roundRect(1, 1, width - 2, height - 2, 10);
@@ -115,6 +134,10 @@ class MapScene {
 
     this.layers = {};
     this.labels = [];
+    this.lastGrid = null;
+    this.lastSceneData = null;
+    this.lastPointPositions = null;
+    this.lastScanPositions = null;
     this.home = new THREE.Vector3();
     this.follow = true;
     this.viewMode = "3d";
@@ -130,26 +153,67 @@ class MapScene {
     this.layers.scene = new THREE.Group();
     this.scene.add(this.layers.scene);
 
+    this.applyTheme();
+    this.onThemeChange = () => this.applyTheme();
+    window.addEventListener("robonix:theme", this.onThemeChange);
+
     this.camera.position.copy(this.home).add(DEFAULT_OFFSET);
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(container);
     this.resize();
   }
 
+  applyTheme() {
+    if (this.disposed) return;
+    const light = isLightTheme();
+    const bgHex = light ? BACKGROUND_LIGHT : BACKGROUND;
+    this.scene.background = new THREE.Color(bgHex);
+    this.scene.fog = new THREE.Fog(bgHex, light ? 38 : 34, light ? 130 : 120);
+
+    if (this.layers.grid) {
+      if (this.floorGrid) {
+        this.layers.grid.remove(this.floorGrid);
+        this.floorGrid.geometry?.dispose?.();
+        if (Array.isArray(this.floorGrid.material)) this.floorGrid.material.forEach((m) => m.dispose());
+        else this.floorGrid.material?.dispose?.();
+      }
+      this.floorGrid = new THREE.GridHelper(
+        160,
+        160,
+        light ? 0xc3ccdb : 0x222737,
+        light ? 0xdce2ec : 0x161923,
+      );
+      this.floorGrid.material.transparent = true;
+      this.floorGrid.material.opacity = light ? 0.78 : 0.55;
+      this.layers.grid.add(this.floorGrid);
+      if (this.originRing?.material) {
+        this.originRing.material.color.setHex(light ? 0x475569 : 0x64748b);
+      }
+    }
+
+    const poseHex = light ? POSE_COLOR_LIGHT : POSE_COLOR;
+    for (const part of this.poseColoredMaterials || []) {
+      part.color.setHex(poseHex);
+    }
+
+    if (this.lastPointPositions) this.setPoints(this.lastPointPositions);
+    if (this.lastScanPositions) this.setScan(this.lastScanPositions);
+    if (this.lastGrid) this.setGrid(this.lastGrid);
+    if (this.lastSceneData) this.setScene(this.lastSceneData);
+    this.requestRender();
+  }
+
   buildGridLayer() {
     const layer = new THREE.Group();
-    const grid = new THREE.GridHelper(160, 160, 0x222737, 0x161923);
-    grid.material.transparent = true;
-    grid.material.opacity = 0.55;
-    layer.add(grid);
+    this.floorGrid = null;
     // The ring marks the map origin so "follow off" still has a reference.
-    const origin = new THREE.Mesh(
+    this.originRing = new THREE.Mesh(
       new THREE.RingGeometry(0.42, 0.5, 48),
       new THREE.MeshBasicMaterial({ color: 0x64748b, transparent: true, opacity: 0.7, side: THREE.DoubleSide }),
     );
-    origin.rotation.x = -Math.PI / 2;
-    origin.position.y = 0.002;
-    layer.add(origin);
+    this.originRing.rotation.x = -Math.PI / 2;
+    this.originRing.position.y = 0.002;
+    layer.add(this.originRing);
     this.gridMesh = null;
     this.layers.grid = layer;
     this.scene.add(layer);
@@ -207,12 +271,14 @@ class MapScene {
     }
     const span = Math.max(high - low, 0.8);
     const color = new THREE.Color();
+    const light = isLightTheme();
+    const scanColor = light ? SCAN_COLOR_LIGHT : SCAN_COLOR;
     let written = 0;
     for (let index = 0; index < total; index += stride) {
       const offset = index * 3;
       target.setXYZ(written, positions[offset], positions[offset + 2], -positions[offset + 1]);
-      if (colorize) heightColor((positions[offset + 2] - low) / span, color);
-      else color.copy(SCAN_COLOR);
+      if (colorize) heightColor((positions[offset + 2] - low) / span, color, light);
+      else color.copy(scanColor);
       colors.setXYZ(written, color.r, color.g, color.b);
       written += 1;
     }
@@ -231,11 +297,13 @@ class MapScene {
 
   /// 3D point cloud, colored by height.
   setPoints(positions) {
+    this.lastPointPositions = positions;
     this.fillPoints(this.cloud, positions, true);
   }
 
   /// 2D lidar returns, one flat color so they read as a scan rather than a cloud.
   setScan(positions) {
+    this.lastScanPositions = positions;
     this.fillPoints(this.scan, positions, false);
   }
 
@@ -251,22 +319,25 @@ class MapScene {
       new THREE.Vector2(0.62, 0), new THREE.Vector2(-0.38, 0.34),
       new THREE.Vector2(-0.22, 0), new THREE.Vector2(-0.38, -0.34),
     ]);
+    const bodyMat = new THREE.MeshBasicMaterial({ color: POSE_COLOR, side: THREE.DoubleSide });
     const body = new THREE.Mesh(
       new THREE.ShapeGeometry(shape),
-      new THREE.MeshBasicMaterial({ color: POSE_COLOR, side: THREE.DoubleSide }),
+      bodyMat,
     );
     body.rotation.x = -Math.PI / 2;
     body.position.y = 0.012;
+    const haloMat = new THREE.MeshBasicMaterial({ color: POSE_COLOR, transparent: true, opacity: 0.55, side: THREE.DoubleSide });
     const halo = new THREE.Mesh(
       new THREE.RingGeometry(0.5, 0.58, 48),
-      new THREE.MeshBasicMaterial({ color: POSE_COLOR, transparent: true, opacity: 0.55, side: THREE.DoubleSide }),
+      haloMat,
     );
     halo.rotation.x = -Math.PI / 2;
     halo.position.y = 0.01;
     // A short mast keeps the robot findable from steep oblique angles.
+    const mastMat = new THREE.MeshBasicMaterial({ color: POSE_COLOR });
     const mast = new THREE.Mesh(
       new THREE.CylinderGeometry(0.03, 0.03, 0.7, 8),
-      new THREE.MeshBasicMaterial({ color: POSE_COLOR }),
+      mastMat,
     );
     mast.position.y = 0.35;
     this.robot = new THREE.Group();
@@ -275,9 +346,11 @@ class MapScene {
     const trailGeometry = new THREE.BufferGeometry();
     trailGeometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(TRAIL_LIMIT * 3), 3));
     trailGeometry.setDrawRange(0, 0);
-    this.trail = new THREE.Line(trailGeometry, new THREE.LineBasicMaterial({
+    const trailMat = new THREE.LineBasicMaterial({
       color: POSE_COLOR, transparent: true, opacity: 0.7,
-    }));
+    });
+    this.poseColoredMaterials = [bodyMat, haloMat, mastMat, trailMat];
+    this.trail = new THREE.Line(trailGeometry, trailMat);
     this.trail.frustumCulled = false;
     layer.add(this.robot, this.trail);
     this.layers.pose = layer;
@@ -388,6 +461,7 @@ class MapScene {
 
   /// grid: { width, height, resolution, x, y, yaw, cells } in ROS map frame.
   setGrid(grid) {
+    this.lastGrid = grid;
     if (this.gridMesh) {
       this.layers.grid.remove(this.gridMesh);
       disposeObject(this.gridMesh);
@@ -425,6 +499,12 @@ class MapScene {
   /// scene: { objects: [{ label, x, y, yaw, size_x, size_y, size_z }],
   ///          regions: [{ name, points_xy }] }
   setScene(scene) {
+    this.lastSceneData = scene;
+    const light = isLightTheme();
+    const regionColor = light ? REGION_COLOR_LIGHT : REGION_COLOR;
+    const objectColor = light ? OBJECT_COLOR_LIGHT : OBJECT_COLOR;
+    const regionLabelColor = light ? "#4338ca" : "#c7d2fe";
+    const objectLabelColor = light ? "#b45309" : "#fde68a";
     const layer = this.layers.scene;
     disposeObject(layer);
     layer.clear();
@@ -444,16 +524,16 @@ class MapScene {
       const geometry = new THREE.ShapeGeometry(shape);
       geometry.rotateX(Math.PI / 2);
       const fill = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({
-        color: REGION_COLOR, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide,
+        color: regionColor, transparent: true, opacity: light ? 0.14 : 0.16, depthWrite: false, side: THREE.DoubleSide,
       }));
       fill.position.y = 0.02;
       const outline = new THREE.LineLoop(
         new THREE.BufferGeometry().setFromPoints(outlinePoints),
-        new THREE.LineBasicMaterial({ color: REGION_COLOR, transparent: true, opacity: 0.9 }),
+        new THREE.LineBasicMaterial({ color: regionColor, transparent: true, opacity: 0.9 }),
       );
       layer.add(fill, outline);
       const count = points.length / 2;
-      if (region.name) this.addLabel(layer, region.name, "#c7d2fe", toScene(sumX / count, sumY / count, 0.5));
+      if (region.name) this.addLabel(layer, region.name, regionLabelColor, toScene(sumX / count, sumY / count, 0.5));
     }
     for (const object of scene?.objects || []) {
       const position = toScene(object.x || 0, object.y || 0, object.z || 0);
@@ -467,23 +547,23 @@ class MapScene {
       if (sizeX > 0 && sizeY > 0 && sizeZ > 0) {
         const geometry = new THREE.BoxGeometry(sizeX, sizeZ, sizeY);
         const fill = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({
-          color: OBJECT_COLOR, transparent: true, opacity: 0.14, depthWrite: false,
+          color: objectColor, transparent: true, opacity: 0.14, depthWrite: false,
         }));
         const edges = new THREE.LineSegments(
           new THREE.EdgesGeometry(geometry),
-          new THREE.LineBasicMaterial({ color: OBJECT_COLOR, transparent: true, opacity: 0.95 }),
+          new THREE.LineBasicMaterial({ color: objectColor, transparent: true, opacity: 0.95 }),
         );
         box.add(fill, edges);
         top = sizeZ / 2 + 0.3;
       } else {
         const marker = new THREE.Mesh(
           new THREE.OctahedronGeometry(0.18),
-          new THREE.MeshBasicMaterial({ color: OBJECT_COLOR }),
+          new THREE.MeshBasicMaterial({ color: objectColor }),
         );
         box.add(marker);
       }
       layer.add(box);
-      if (object.label) this.addLabel(layer, object.label, "#fde68a", position.clone().add(new THREE.Vector3(0, top, 0)));
+      if (object.label) this.addLabel(layer, object.label, objectLabelColor, position.clone().add(new THREE.Vector3(0, top, 0)));
     }
     this.requestRender();
   }
@@ -549,6 +629,7 @@ class MapScene {
 
   dispose() {
     this.disposed = true;
+    window.removeEventListener("robonix:theme", this.onThemeChange);
     clearTimeout(this.restoreTimer);
     cancelAnimationFrame(this.frame);
     this.resizeObserver.disconnect();

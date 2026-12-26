@@ -93,13 +93,13 @@
 
 .health-label.ok {
   border-color: color-mix(in srgb, var(--success) 42%, transparent);
-  color: var(--success);
+  color: var(--badge-success-fg);
 }
 
 .health-label.idle,
 .health-label.warn {
   border-color: color-mix(in srgb, var(--warning) 44%, transparent);
-  color: var(--warning);
+  color: var(--badge-warn-fg);
 }
 
 .health-label.error {
@@ -108,8 +108,8 @@
 }
 
 .health-label.stale {
-  border-color: #68747a;
-  color: #b8c0c2;
+  border-color: var(--dim);
+  color: var(--muted);
 }
 
 .vitals-overview-metrics {
@@ -137,7 +137,7 @@
 .vitals-overview-metric strong {
   min-width: 0;
   overflow: hidden;
-  color: #e5eceb;
+  color: var(--text);
   font-size: 13px;
   font-weight: 680;
   text-overflow: ellipsis;
@@ -195,7 +195,7 @@
 
 .vitals-alert-button.has-alerts strong {
   background: var(--danger);
-  color: var(--bg);
+  color: var(--on-accent);
 }
 
 .vitals-source-strip {
@@ -439,7 +439,7 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  background: #081115;
+  background: var(--surface-vitals-stage);
 }
 
 .vitals-canvas,
@@ -468,7 +468,6 @@
   font-weight: 620;
   line-height: 1.2;
   letter-spacing: 0;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.72);
 }
 
 .vitals-stage-status,
@@ -487,15 +486,17 @@
   justify-items: end;
   gap: 1px;
   padding: 6px 9px;
-  border: 1px solid rgba(93, 205, 216, 0.42);
+  border: 1px solid color-mix(in srgb, var(--cyan) 42%, var(--line));
   border-radius: 5px;
-  background: rgba(7, 16, 20, 0.84);
-  box-shadow: 0 0 18px rgba(67, 178, 190, 0.14);
+  background: var(--surface-hud);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow: var(--shadow-sm);
   text-align: right;
 }
 
 .vitals-stage-selection span {
-  color: #7f9a9e;
+  color: var(--muted);
   font-size: 8px;
   font-weight: 720;
   text-transform: uppercase;
@@ -504,7 +505,7 @@
 .vitals-stage-selection strong {
   max-width: 100%;
   overflow: hidden;
-  color: #d9f4f3;
+  color: var(--text);
   font-size: 11px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -516,7 +517,7 @@
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  color: #c8d1d2;
+  color: var(--text-secondary);
   font-size: 10px;
   text-transform: uppercase;
 }
@@ -575,7 +576,7 @@
 .vitals-detail-row strong {
   min-width: 0;
   overflow-wrap: anywhere;
-  color: #dce5e4;
+  color: var(--text);
   font-size: 11px;
   font-weight: 620;
   text-align: right;
@@ -703,7 +704,7 @@
 }
 
 .vitals-software-row>strong {
-  color: #e0e7e7;
+  color: var(--text);
   font-weight: 640;
 }
 
@@ -725,7 +726,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: #e0e7e7;
+  color: var(--text);
   font-weight: 640;
 }
 
@@ -768,7 +769,7 @@
   border: 1px solid var(--line);
   border-radius: 12px;
   background: var(--panel);
-  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.5);
+  box-shadow: var(--shadow-popover);
   color: var(--text);
   font-size: 11px;
   line-height: 1.55;
@@ -800,13 +801,13 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: #e6efef;
+  color: var(--text);
   font-size: 12px;
   font-weight: 680;
 }
 
 .vitals-provider-card-kind {
-  color: #6f8b93;
+  color: var(--dim);
   font-size: 9px;
   font-weight: 700;
   letter-spacing: 0.08em;
@@ -823,7 +824,7 @@
   border: 0;
   border-radius: 5px;
   background: transparent;
-  color: #7f98a1;
+  color: var(--muted);
   font-size: 14px;
   line-height: 1;
   cursor: pointer;
@@ -831,8 +832,8 @@
 
 .vitals-provider-card-close:hover,
 .vitals-provider-card-close:focus-visible {
-  background: #17282f;
-  color: #d8e5e8;
+  background: var(--surface-hover);
+  color: var(--text-strong);
   outline: none;
 }
 
@@ -851,7 +852,7 @@
   align-items: center;
   gap: 0;
   min-width: 0;
-  color: #8fa8ae;
+  color: var(--muted);
   font-size: 10px;
 }
 
@@ -865,7 +866,7 @@
 .vitals-provider-card-meta span+span::before {
   content: "·";
   margin: 0 8px;
-  color: #3f5a62;
+  color: var(--dim);
 }
 
 .vitals-provider-card-field {
@@ -874,7 +875,7 @@
 }
 
 .vitals-provider-card-field-label {
-  color: #5f7b84;
+  color: var(--dim);
   font-size: 9px;
   font-weight: 700;
   letter-spacing: 0.06em;
@@ -883,12 +884,12 @@
 
 .vitals-provider-card-field-value {
   min-width: 0;
-  color: #d3dede;
+  color: var(--text);
   overflow-wrap: anywhere;
 }
 
 .vitals-provider-card-code {
-  color: #9fd4c4;
+  color: var(--cyan);
   font-family: var(--mono);
   font-size: 10px;
 }
@@ -899,7 +900,7 @@
 }
 
 .vitals-provider-card-section-title {
-  color: #5f7b84;
+  color: var(--dim);
   font-size: 9px;
   font-weight: 700;
   letter-spacing: 0.06em;
@@ -914,17 +915,17 @@
 }
 
 .vitals-provider-card-md {
-  color: #b9c9cd;
+  color: var(--text-body);
   font-size: 11px;
 }
 
 .vitals-provider-card-cap-desc {
-  color: #a8bcc1;
+  color: var(--text-secondary);
   font-size: 10px;
 }
 
 .vitals-provider-card-cap-bind {
-  color: #5f7b84;
+  color: var(--dim);
   font-family: var(--mono);
   font-size: 9px;
 }
@@ -957,21 +958,21 @@
   padding: 0;
   border: 0;
   background: transparent;
-  color: #6ea7b8;
+  color: var(--accent);
   font-size: 10px;
   cursor: pointer;
 }
 
 .vitals-provider-card-more:hover,
 .vitals-provider-card-more:focus-visible {
-  color: #a5d3df;
+  color: var(--accent-hover);
   text-decoration: underline;
   outline: none;
 }
 
 .vitals-provider-card-empty {
   margin: 0;
-  color: #5f7b84;
+  color: var(--dim);
   font-size: 10px;
 }
 
@@ -1010,7 +1011,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: #c6dbdf;
+  color: var(--inline-code-fg);
   font-family: var(--mono);
   font-size: 10px;
 }
@@ -1056,7 +1057,7 @@
   height: 100%;
   border: 0;
   border-radius: 0;
-  background: rgba(2, 7, 10, 0.7);
+  background: var(--scrim);
   cursor: default;
 }
 
@@ -1070,7 +1071,7 @@
   grid-template-rows: auto auto minmax(0, 1fr);
   border-left: 1px solid var(--line);
   background: var(--bg-2);
-  box-shadow: -18px 0 42px rgba(0, 0, 0, 0.48);
+  box-shadow: var(--shadow-modal);
 }
 
 .vitals-alert-panel-header,
@@ -1169,7 +1170,7 @@
 .vitals-alert-copy strong {
   min-width: 0;
   overflow: hidden;
-  color: #e3e9e8;
+  color: var(--text);
   font-size: 12px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1184,7 +1185,7 @@
 .vitals-alert-copy p {
   margin: 0;
   overflow-wrap: anywhere;
-  color: #aebcbd;
+  color: var(--text-secondary);
   font-size: 11px;
   line-height: 1.45;
 }
@@ -1193,7 +1194,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 5px 10px;
-  color: #70858a;
+  color: var(--dim);
   font-size: 9px;
 }
 
@@ -1224,7 +1225,7 @@
   display: grid;
   place-items: center;
   padding: 20px;
-  background: rgba(2, 6, 8, 0.78);
+  background: var(--scrim-heavy);
 }
 
 .vitals-warning-dialog {
@@ -1233,7 +1234,7 @@
   border: 1px solid color-mix(in srgb, var(--danger) 60%, transparent);
   border-radius: 7px;
   background: var(--panel);
-  box-shadow: 0 20px 58px rgba(0, 0, 0, 0.62), 0 0 0 1px color-mix(in srgb, var(--danger) 10%, transparent);
+  box-shadow: var(--shadow-modal), 0 0 0 1px color-mix(in srgb, var(--danger) 10%, transparent);
 }
 
 .vitals-warning-dialog>header {
@@ -1257,7 +1258,7 @@
 }
 
 .vitals-warning-dialog header span:not(.vitals-warning-icon) {
-  color: color-mix(in srgb, var(--danger) 75%, white);
+  color: var(--danger);
   font-size: 9px;
   font-weight: 780;
 }
@@ -1272,7 +1273,7 @@
   margin: 0;
   padding: 16px 16px 10px;
   overflow-wrap: anywhere;
-  color: #d5dddd;
+  color: var(--text-body);
   font-size: 13px;
   line-height: 1.5;
 }
@@ -1282,7 +1283,7 @@
   justify-content: space-between;
   gap: 12px;
   padding: 0 16px 16px;
-  color: #829499;
+  color: var(--muted);
   font-size: 10px;
 }
 
@@ -1321,7 +1322,7 @@
   overscroll-behavior: contain;
   border-color: var(--line);
   background: var(--panel);
-  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.58);
+  box-shadow: var(--shadow-modal);
 }
 
 /* Hint that this component row opens a modal instead of the inspector. */
@@ -1452,7 +1453,7 @@
 .compute-metric-value strong {
   min-width: 0;
   overflow: hidden;
-  color: #e5eceb;
+  color: var(--text);
   font-size: 20px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
@@ -1590,11 +1591,11 @@
     min-height: 340px !important;
     height: 340px !important;
     border-radius: 10px !important;
-    border: 1px solid rgba(255, 255, 255, 0.08) !important;
-    box-shadow: 0 4px 18px rgba(0, 0, 0, 0.3) !important;
+    border: 1px solid var(--line) !important;
+    box-shadow: var(--shadow-sm) !important;
     position: relative !important;
     overflow: hidden !important;
-    background: #081115 !important;
+    background: var(--surface-vitals-stage) !important;
   }
 
   .vitals-canvas,

@@ -480,16 +480,26 @@ function gatewayDecodeGrid(layout, buffer) {
   };
 }
 
-/// Shared palette for costmaps: unknown is see-through, free is dark, cost
-/// ramps teal → amber → red, occupied is light.
-function gatewayGridColor(value) {
+function gatewayIsLightTheme() {
+  return Boolean(
+    (typeof window !== "undefined" && window.RobonixTheme?.isLight?.()) ||
+      (typeof document !== "undefined" && document.documentElement?.getAttribute("data-theme") === "light"),
+  );
+}
+
+/// Shared palette for costmaps: unknown is see-through, free adapts to light/dark
+/// theme, cost ramps teal → amber → red, and occupied uses high-contrast ink.
+function gatewayGridColor(value, light = gatewayIsLightTheme()) {
   if (value < 0) return [0, 0, 0, 0];
-  if (value === 0) return [16, 26, 38, 215];
-  if (value >= 50) return [232, 238, 245, 240];
+  if (value === 0) return light ? [255, 255, 255, 232] : [16, 26, 38, 215];
+  if (value >= 50) return light ? [15, 23, 42, 240] : [232, 238, 245, 240];
   const ratio = value / 50;
-  const [left, right] = ratio < 0.5 ? [[34, 211, 238], [251, 191, 36]] : [[251, 191, 36], [251, 113, 133]];
+  const stops = light
+    ? (ratio < 0.5 ? [[14, 165, 233], [217, 119, 6]] : [[217, 119, 6], [225, 29, 72]])
+    : (ratio < 0.5 ? [[34, 211, 238], [251, 191, 36]] : [[251, 191, 36], [251, 113, 133]]);
+  const [left, right] = stops;
   const mix = ratio < 0.5 ? ratio * 2 : (ratio - 0.5) * 2;
-  return [...left.map((channel, index) => Math.round(channel + (right[index] - channel) * mix)), 205];
+  return [...left.map((channel, index) => Math.round(channel + (right[index] - channel) * mix)), light ? 220 : 205];
 }
 
 // ── 2D painters ────────────────────────────────────────────────────────────
@@ -534,15 +544,16 @@ function drawGatewayGrid(canvas, grid) {
     context.rotate(-yaw);
     context.translate(-ox, -oy);
   }
-  context.fillStyle = "#080a0f";
+  const light = gatewayIsLightTheme();
+  context.fillStyle = light ? "#e8eef5" : "#080a0f";
   context.fillRect(left, top, drawWidth, drawHeight);
   context.imageSmoothingEnabled = offscreen.width < width || scale < 1;
   context.drawImage(offscreen, left, top, drawWidth, drawHeight);
-  context.strokeStyle = "rgba(255, 255, 255, 0.12)";
+  context.strokeStyle = light ? "rgba(15, 23, 42, 0.16)" : "rgba(255, 255, 255, 0.12)";
   context.lineWidth = 1;
   context.strokeRect(left + 0.5, top + 0.5, drawWidth - 1, drawHeight - 1);
   // The grid origin: where the map's own (0,0) sits relative to the image.
-  context.strokeStyle = "rgba(170, 123, 236, 0.9)";
+  context.strokeStyle = light ? "rgba(124, 58, 237, 0.9)" : "rgba(170, 123, 236, 0.9)";
   context.beginPath();
   context.moveTo(ox - 6, oy);
   context.lineTo(ox + 6, oy);
@@ -556,6 +567,7 @@ function drawGatewayGrid(canvas, grid) {
 function drawGatewayScan(canvas, scan) {
   const context = gatewayFitCanvas(canvas);
   if (!context) return;
+  const light = gatewayIsLightTheme();
   const viewWidth = canvas.clientWidth;
   const viewHeight = canvas.clientHeight;
   const maxRange = Math.min(scan.rangeMax || 10, 60) || 10;
@@ -570,22 +582,24 @@ function drawGatewayScan(canvas, scan) {
   context.textAlign = "left";
   context.textBaseline = "bottom";
   for (let ring = ringStep; ring <= maxRange + 1e-6; ring += ringStep) {
-    context.strokeStyle = "rgba(255, 255, 255, 0.07)";
+    context.strokeStyle = light ? "rgba(15, 23, 42, 0.12)" : "rgba(255, 255, 255, 0.07)";
     context.beginPath();
     context.arc(centerX, centerY, ring * scale, 0, Math.PI * 2);
     context.stroke();
-    context.fillStyle = "rgba(156, 163, 175, 0.75)";
+    context.fillStyle = light ? "rgba(51, 65, 85, 0.85)" : "rgba(156, 163, 175, 0.75)";
     context.fillText(ring + " m", centerX + 4, centerY - ring * scale - 2);
   }
   for (let degrees = 0; degrees < 360; degrees += 30) {
     const angle = degrees * Math.PI / 180;
-    context.strokeStyle = degrees % 90 === 0 ? "rgba(255, 255, 255, 0.12)" : "rgba(255, 255, 255, 0.045)";
+    context.strokeStyle = degrees % 90 === 0
+      ? (light ? "rgba(15, 23, 42, 0.18)" : "rgba(255, 255, 255, 0.12)")
+      : (light ? "rgba(15, 23, 42, 0.07)" : "rgba(255, 255, 255, 0.045)");
     context.beginPath();
     context.moveTo(centerX, centerY);
     context.lineTo(centerX + Math.cos(angle) * radius, centerY - Math.sin(angle) * radius);
     context.stroke();
     if (degrees % 90 === 0) {
-      context.fillStyle = "rgba(107, 114, 128, 0.9)";
+      context.fillStyle = light ? "rgba(71, 85, 105, 0.9)" : "rgba(107, 114, 128, 0.9)";
       context.textAlign = "center";
       context.textBaseline = "middle";
       context.fillText(degrees + "°", centerX + Math.cos(angle) * (radius + 16), centerY - Math.sin(angle) * (radius + 16));
@@ -596,12 +610,14 @@ function drawGatewayScan(canvas, scan) {
     const px = centerX + points[index * 2] * scale;
     const py = centerY - points[index * 2 + 1] * scale;
     const near = 1 - Math.min(1, Math.hypot(points[index * 2], points[index * 2 + 1]) / maxRange);
-    context.fillStyle = `rgba(${Math.round(94 + 120 * near)}, ${Math.round(234 - 40 * near)}, ${Math.round(212 + 20 * near)}, ${0.55 + 0.45 * near})`;
+    context.fillStyle = light
+      ? `rgba(${Math.round(13 + 10 * near)}, ${Math.round(148 - 26 * near)}, ${Math.round(136 + 30 * near)}, ${0.68 + 0.32 * near})`
+      : `rgba(${Math.round(94 + 120 * near)}, ${Math.round(234 - 40 * near)}, ${Math.round(212 + 20 * near)}, ${0.55 + 0.45 * near})`;
     context.beginPath();
     context.arc(px, py, 2.2, 0, Math.PI * 2);
     context.fill();
   }
-  context.fillStyle = "#aa7bec";
+  context.fillStyle = light ? "#7c3aed" : "#aa7bec";
   context.beginPath();
   context.moveTo(centerX + 9, centerY);
   context.lineTo(centerX - 6, centerY - 6);
@@ -1215,10 +1231,13 @@ function gatewayUpdateCamera(img, source) {
   return { ready: Boolean(url) && !camera.failed, stream: live, failed: camera.failed, frameLoaded: camera.frameLoaded };
 }
 
-const gatewayGridRasters = new WeakMap();
+const gatewayGridRastersDark = new WeakMap();
+const gatewayGridRastersLight = new WeakMap();
 
 function gatewayGridRaster(grid) {
-  if (gatewayGridRasters.has(grid)) return gatewayGridRasters.get(grid);
+  const light = gatewayIsLightTheme();
+  const cache = light ? gatewayGridRastersLight : gatewayGridRastersDark;
+  if (cache.has(grid)) return cache.get(grid);
   const { width, height, cells } = grid;
   // Paint once at cell resolution, then scale: crisp for small maps and cheap
   // for large ones.
@@ -1232,7 +1251,7 @@ function gatewayGridRaster(grid) {
   for (let row = 0; row < imageHeight; row += 1) {
     for (let column = 0; column < imageWidth; column += 1) {
       const value = cells[Math.min(height - 1, row * step) * width + Math.min(width - 1, column * step)];
-      const [red, green, blue, alpha] = gatewayGridColor(value);
+      const [red, green, blue, alpha] = gatewayGridColor(value, light);
       const offset = ((imageHeight - 1 - row) * imageWidth + column) * 4;
       image.data[offset] = red;
       image.data[offset + 1] = green;
@@ -1241,7 +1260,7 @@ function gatewayGridRaster(grid) {
     }
   }
   offscreen.getContext("2d").putImageData(image, 0, 0);
-  gatewayGridRasters.set(grid, offscreen);
+  cache.set(grid, offscreen);
   return offscreen;
 }
 

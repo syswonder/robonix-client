@@ -36,6 +36,13 @@ const HEALTH_COLORS = {
 const PULSE_FPS = 15;
 const MODEL_LOAD_TIMEOUT_MS = 15000;
 const MODEL_RETRY_DELAY_MS = 1000;
+
+function isLightTheme() {
+  return Boolean(
+    window.RobonixTheme?.isLight?.() ||
+      document.documentElement?.getAttribute("data-theme") === "light",
+  );
+}
 const SOURCE_LABELS = {
   soma: "Soma",
   hardware: "Hardware",
@@ -396,7 +403,8 @@ class RobotViewport {
     this.controls.maxPolarAngle = Math.PI * 0.49;
     this.controls.addEventListener("change", () => this.requestRender());
 
-    this.scene.add(new THREE.HemisphereLight(0xd8e5e3, 0x172328, 2.2));
+    this.hemiLight = new THREE.HemisphereLight(0xd8e5e3, 0x172328, 2.2);
+    this.scene.add(this.hemiLight);
     const keyLight = new THREE.DirectionalLight(0xffffff, 3.3);
     keyLight.position.set(3.5, 5.5, 4.5);
     keyLight.castShadow = true;
@@ -404,9 +412,9 @@ class RobotViewport {
     keyLight.shadow.camera.near = 0.1;
     keyLight.shadow.camera.far = 16;
     this.scene.add(keyLight);
-    const rimLight = new THREE.DirectionalLight(0x67c7d0, 1.8);
-    rimLight.position.set(-4, 2.4, -3);
-    this.scene.add(rimLight);
+    this.rimLight = new THREE.DirectionalLight(0x67c7d0, 1.8);
+    this.rimLight.position.set(-4, 2.4, -3);
+    this.scene.add(this.rimLight);
 
     this.floor = new THREE.Mesh(
       new THREE.PlaneGeometry(8, 8),
@@ -415,11 +423,7 @@ class RobotViewport {
     this.floor.rotation.x = -Math.PI / 2;
     this.floor.receiveShadow = true;
     this.scene.add(this.floor);
-    this.grid = new THREE.GridHelper(8, 32, 0x31525a, 0x183039);
-    this.grid.position.y = 0.003;
-    this.grid.material.transparent = true;
-    this.grid.material.opacity = 0.36;
-    this.scene.add(this.grid);
+    this.grid = null;
 
     this.robotRoot = new THREE.Group();
     this.scene.add(this.robotRoot);
@@ -439,9 +443,53 @@ class RobotViewport {
     this.pointer = new THREE.Vector2();
     this.renderer.domElement.addEventListener("pointerup", (event) => this.pick(event));
 
+    this.applyTheme();
+    this.onThemeChange = () => this.applyTheme();
+    window.addEventListener("robonix:theme", this.onThemeChange);
+
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(this.container);
     this.resize();
+  }
+
+  applyTheme() {
+    const light = isLightTheme();
+    const bgHex = light ? 0xeef3f6 : 0x081115;
+    const floorHex = light ? 0xe3ecf0 : 0x0b1518;
+    const gridCenterHex = light ? 0x89aab4 : 0x31525a;
+    const gridCellHex = light ? 0xc6d8de : 0x183039;
+    const gridOpacity = light ? 0.56 : 0.36;
+
+    this.scene.background = new THREE.Color(bgHex);
+    this.scene.fog = new THREE.Fog(bgHex, light ? 6.0 : 5.5, light ? 13.5 : 12);
+    if (this.floor?.material) {
+      this.floor.material.color.setHex(floorHex);
+    }
+    if (this.hemiLight) {
+      this.hemiLight.color.setHex(light ? 0xffffff : 0xd8e5e3);
+      this.hemiLight.groundColor.setHex(light ? 0x9eb4be : 0x172328);
+      this.hemiLight.intensity = light ? 2.1 : 2.2;
+    }
+    if (this.rimLight) {
+      this.rimLight.color.setHex(light ? 0x3898a8 : 0x67c7d0);
+      this.rimLight.intensity = light ? 1.35 : 1.8;
+    }
+    if (this.grid) {
+      this.scene.remove(this.grid);
+      this.grid.geometry?.dispose?.();
+      if (Array.isArray(this.grid.material)) this.grid.material.forEach((material) => material.dispose());
+      else this.grid.material?.dispose?.();
+    }
+    this.grid = new THREE.GridHelper(8, 32, gridCenterHex, gridCellHex);
+    this.grid.position.y = 0.003;
+    this.grid.material.transparent = true;
+    this.grid.material.opacity = gridOpacity;
+    this.scene.add(this.grid);
+    if (this.selectionHelper) {
+      this.updateHealth(this.componentHealth);
+    }
+    this.renderOnce();
+    this.requestRender();
   }
 
   /// The scene only changes on orbit, resize, model/health/selection updates
@@ -1104,8 +1152,9 @@ class RobotViewport {
     });
     if (this.selectionHelper) {
       const selectedHealth = safeHealth(this.componentHealth.get(this.selectedComponentId));
+      const baseSelect = isLightTheme() ? 0x0e96a3 : 0x5fcdd8;
       const color = selectedHealth === "unknown" || selectedHealth === "ok"
-        ? new THREE.Color(0x5fcdd8)
+        ? new THREE.Color(baseSelect)
         : HEALTH_COLORS[selectedHealth];
       this.selectionHelper.userData.fill.material.color.copy(color);
       this.selectionHelper.userData.edges.material.color.copy(color);
@@ -1145,7 +1194,8 @@ class RobotViewport {
     const object = (this.componentObjects.get(this.selectedComponentId) || []).at(-1);
     if (!object) return;
     const health = safeHealth(this.componentHealth.get(this.selectedComponentId));
-    const color = health === "unknown" || health === "ok" ? 0x5fcdd8 : HEALTH_COLORS[health];
+    const baseSelect = isLightTheme() ? 0x0e96a3 : 0x5fcdd8;
+    const color = health === "unknown" || health === "ok" ? baseSelect : HEALTH_COLORS[health];
     const geometry = new THREE.BoxGeometry(1, 1, 1);
     const fill = new THREE.Mesh(
       geometry,
@@ -1250,6 +1300,14 @@ class RobotViewport {
       opacity: Number(fill?.material?.opacity || 0),
       volume: fill ? fill.scale.x * fill.scale.y * fill.scale.z : 0,
     };
+  }
+
+  dispose() {
+    if (this.onThemeChange) window.removeEventListener("robonix:theme", this.onThemeChange);
+    this.resizeObserver?.disconnect?.();
+    this.disposeSelectionHelper();
+    this.controls?.dispose?.();
+    this.renderer?.dispose?.();
   }
 }
 

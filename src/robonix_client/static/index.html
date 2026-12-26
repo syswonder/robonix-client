@@ -6,7 +6,18 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>Robonix Client</title>
     <link rel="icon" type="image/svg+xml" href="/static/robonix-mark.svg" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261226a" />
+    <script>
+      (function () {
+        try {
+          var q = new URLSearchParams(location.search).get("theme");
+          var s = localStorage.getItem("robonix.theme");
+          var t = q === "light" || q === "dark" ? q : s === "light" || s === "dark" ? s : "dark";
+          document.documentElement.setAttribute("data-theme", t);
+          document.documentElement.style.colorScheme = t;
+        } catch (_) {}
+      })();
+    </script>
+  <link rel="stylesheet" href="/static/styles.css?v=20261226c" />
   </head>
 
   <body>
@@ -159,6 +170,33 @@
               </div>
 
               <div class="settings-popover-footer">
+                <div class="settings-lang-row">
+                  <div class="settings-item-main">
+                  <svg class="menu-icon theme-icon-sun" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                    stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="4" />
+                    <path d="M12 2v2" />
+                    <path d="M12 20v2" />
+                    <path d="m4.93 4.93 1.41 1.41" />
+                    <path d="m17.66 17.66 1.41 1.41" />
+                    <path d="M2 12h2" />
+                    <path d="M20 12h2" />
+                    <path d="m6.34 17.66-1.41 1.41" />
+                    <path d="m19.07 4.93-1.41 1.41" />
+                  </svg>
+                  <svg class="menu-icon theme-icon-moon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                    stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+                  </svg>
+                    <span data-i18n="Theme">Theme</span>
+                  </div>
+                <div class="lang-switch compact theme-switch" id="themeSwitch" role="group" data-i18n-title="Switch theme"
+                  data-i18n-aria-label="Switch theme">
+                    <span class="lang-switch-thumb" aria-hidden="true"></span>
+                    <button type="button" class="lang-option" data-theme-opt="dark" aria-pressed="true" data-i18n="Dark">Dark</button>
+                    <button type="button" class="lang-option" data-theme-opt="light" aria-pressed="false" data-i18n="Light">Light</button>
+                  </div>
+                </div>
                 <div class="settings-lang-row">
                   <div class="settings-item-main">
                   <svg class="menu-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -1604,13 +1642,14 @@
       </section>
     </div>
 
-  <script src="/static/i18n.js?v=20261129a"></script>
-  <script src="/static/catalog_selection.js"></script>
-  <script src="/static/gateway.js"></script>
-  <script src="/static/perception.js"></script>
-  <script src="/static/control.js"></script>
-  <script src="/static/app.bundle.js?v=20261206a"></script>
-    <script type="module" src="/static/vitals.bundle.js"></script>
+  <script src="/static/theme.js?v=20261226c"></script>
+  <script src="/static/i18n.js?v=20261226c"></script>
+  <script src="/static/catalog_selection.js?v=20261226c"></script>
+  <script src="/static/gateway.js?v=20261226c"></script>
+  <script src="/static/perception.js?v=20261226c"></script>
+  <script src="/static/control.js?v=20261226c"></script>
+  <script src="/static/app.bundle.js?v=20261226c"></script>
+    <script type="module" src="/static/vitals.bundle.js?v=20261226c"></script>
   </body>
 
 </html>

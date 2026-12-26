@@ -113,6 +113,9 @@ class ComputeNodePanel {
 
     window.addEventListener("robonix:settings", () => this.connect(true));
     window.addEventListener("robonix:i18n", () => this.renderLabels());
+    window.addEventListener("robonix:theme", () => {
+      if (this.isOpen()) this.draw();
+    });
     window.addEventListener("beforeunload", () => this.disconnect());
 
     METRICS.forEach((metric) => {

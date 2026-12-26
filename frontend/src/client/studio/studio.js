@@ -789,13 +789,15 @@ export function syncStudioFrameLang() {
   if (!frame || !frame.contentWindow) return;
   try {
     const curLang = (localStorage.getItem("robonix.lang") || "zh").startsWith("zh") ? "zh" : "en";
-    frame.contentWindow.postMessage({ sceneLang: curLang }, "*");
+    const curTheme = window.RobonixTheme?.theme?.() || document.documentElement.getAttribute("data-theme") || "dark";
+    frame.contentWindow.postMessage({ sceneLang: curLang, sceneTheme: curTheme }, "*");
   } catch (_) {}
 }
 
 export function bindStudioControls() {
   bindStudioLinkManager();
   window.addEventListener("robonix:page", syncStudioActivity);
+  window.addEventListener("robonix:theme", syncStudioFrameLang);
   document.addEventListener("visibilitychange", () => {
     if (state.activePage === "studio") syncStudioActivity();
   });

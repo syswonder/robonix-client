@@ -577,7 +577,7 @@ function perceptionMountStage(entry) {
 
   if (!entry) return;
   const stage = gatewayPerception.stage = {
-    id: entry.id, controller: new AbortController(), views: [], timers: [], observers: [], lights: [], refreshers: [], objectUrls: new Set(),
+    id: entry.id, controller: new AbortController(), views: [], timers: [], observers: [], lights: [], refreshers: [], themeRepaints: [], objectUrls: new Set(),
   };
   stage.signal = stage.controller.signal;
   const mount = entry.preset ? perceptionPresets[entry.role.slice(7)] : (perceptionSingles[entry.role] || perceptionMountGeneric);
@@ -792,6 +792,25 @@ function perceptionObserveResize(stage, target, onResize) {
   stage.observers.push(observer);
 }
 
+function perceptionIsLightTheme() {
+  return Boolean(
+    (typeof window !== "undefined" && window.RobonixTheme?.isLight?.()) ||
+      (typeof document !== "undefined" && document.documentElement?.getAttribute("data-theme") === "light"),
+  );
+}
+
+function perceptionThemeColor(color, light = perceptionIsLightTheme()) {
+  if (!light) return color;
+  switch (color) {
+    case "#fb7185": return "#e11d48";
+    case "#34d399": return "#059669";
+    case "#38bdf8": return "#0284c7";
+    case "#60a5fa": return "#2563eb";
+    case "#aa7bec": return "#7c3aed";
+    default: return color;
+  }
+}
+
 /// Rolling responsive line chart, one line per colour.
 function perceptionSparkline(fallbackWidth, height, colors, stage = null) {
   const canvas = gatewayEl("canvas", "sparkline");
@@ -801,6 +820,7 @@ function perceptionSparkline(fallbackWidth, height, colors, stage = null) {
   const draw = () => {
     const width = canvas.clientWidth || fallbackWidth;
     if (!width) return;
+    const light = perceptionIsLightTheme();
     const ratio = Math.min(window.devicePixelRatio || 1, 2);
     if (canvas.width !== Math.round(width * ratio) || canvas.height !== Math.round(height * ratio)) {
       canvas.width = Math.round(width * ratio);
@@ -817,7 +837,7 @@ function perceptionSparkline(fallbackWidth, height, colors, stage = null) {
 
     // Subtle horizontal gridlines
     context.lineWidth = 1;
-    context.strokeStyle = "rgba(255, 255, 255, 0.045)";
+    context.strokeStyle = light ? "rgba(15, 23, 42, 0.08)" : "rgba(255, 255, 255, 0.045)";
     for (const frac of [0.25, 0.5, 0.75]) {
       const gy = Math.round(padY + plotH * frac) + 0.5;
       context.beginPath();
@@ -855,7 +875,7 @@ function perceptionSparkline(fallbackWidth, height, colors, stage = null) {
       const zy = Math.round(toY(0)) + 0.5;
       context.save();
       context.setLineDash([3, 3]);
-      context.strokeStyle = "rgba(255, 255, 255, 0.12)";
+      context.strokeStyle = light ? "rgba(15, 23, 42, 0.18)" : "rgba(255, 255, 255, 0.12)";
       context.beginPath();
       context.moveTo(padX, zy);
       context.lineTo(width - padX, zy);
@@ -865,8 +885,9 @@ function perceptionSparkline(fallbackWidth, height, colors, stage = null) {
 
     for (const line of lines) {
       if (!line.values.length) continue;
-      context.strokeStyle = line.color;
-      context.fillStyle = line.color;
+      const stroke = perceptionThemeColor(line.color, light);
+      context.strokeStyle = stroke;
+      context.fillStyle = stroke;
       context.lineWidth = 1.6;
       context.lineJoin = "round";
       context.lineCap = "round";
@@ -895,8 +916,8 @@ function perceptionSparkline(fallbackWidth, height, colors, stage = null) {
         context.lineTo(points[0][0], padY + plotH);
         context.closePath();
         const grad = context.createLinearGradient(0, padY, 0, padY + plotH);
-        grad.addColorStop(0, "rgba(56, 189, 248, 0.22)");
-        grad.addColorStop(1, "rgba(56, 189, 248, 0.0)");
+        grad.addColorStop(0, light ? "rgba(2, 132, 199, 0.18)" : "rgba(56, 189, 248, 0.22)");
+        grad.addColorStop(1, light ? "rgba(2, 132, 199, 0.0)" : "rgba(56, 189, 248, 0.0)");
         context.fillStyle = grad;
         context.fill();
         context.restore();
@@ -915,7 +936,10 @@ function perceptionSparkline(fallbackWidth, height, colors, stage = null) {
       context.fill();
     }
   };
-  if (stage) perceptionObserveResize(stage, canvas, draw);
+  if (stage) {
+    perceptionObserveResize(stage, canvas, draw);
+    stage.themeRepaints?.push(draw);
+  }
   const push = (vector) => {
     lines.forEach((line, index) => {
       line.values.push(Number(vector?.["xyz"[index]]) || 0);
@@ -927,7 +951,7 @@ function perceptionSparkline(fallbackWidth, height, colors, stage = null) {
 }
 
 /// Artificial horizon: the disc tilts with roll and slides with pitch.
-function perceptionHorizon(size) {
+function perceptionHorizon(size, stage = null) {
   const canvas = gatewayEl("canvas", "horizon");
   const ratio = Math.min(window.devicePixelRatio || 1, 2);
   canvas.width = size * ratio;
@@ -938,7 +962,12 @@ function perceptionHorizon(size) {
   context.setTransform(ratio, 0, 0, ratio, 0, 0);
   const center = size / 2;
   const radius = center - 8;
+  let lastRoll = 0;
+  let lastPitch = 0;
   const draw = (roll, pitch) => {
+    lastRoll = roll;
+    lastPitch = pitch;
+    const light = perceptionIsLightTheme();
     const step = radius / 0.85;
     context.clearRect(0, 0, size, size);
     context.save();
@@ -950,19 +979,19 @@ function perceptionHorizon(size) {
     const horizon = Math.max(-radius, Math.min(radius, pitch * step));
 
     const skyGrad = context.createLinearGradient(0, -radius, 0, horizon);
-    skyGrad.addColorStop(0, "#1d2c4a");
-    skyGrad.addColorStop(1, "#121b30");
+    skyGrad.addColorStop(0, light ? "#bae6fd" : "#1d2c4a");
+    skyGrad.addColorStop(1, light ? "#e0f2fe" : "#121b30");
     context.fillStyle = skyGrad;
     context.fillRect(-size, -size, size * 2, size + horizon);
 
     const groundGrad = context.createLinearGradient(0, horizon, 0, radius);
-    groundGrad.addColorStop(0, "#0b0e16");
-    groundGrad.addColorStop(1, "#06080d");
+    groundGrad.addColorStop(0, light ? "#cbd5e1" : "#0b0e16");
+    groundGrad.addColorStop(1, light ? "#94a3b8" : "#06080d");
     context.fillStyle = groundGrad;
     context.fillRect(-size, horizon, size * 2, size);
 
     // Horizon line glow
-    context.strokeStyle = "rgba(56, 189, 248, 0.72)";
+    context.strokeStyle = light ? "rgba(2, 132, 199, 0.88)" : "rgba(56, 189, 248, 0.72)";
     context.lineWidth = 1.4;
     context.beginPath();
     context.moveTo(-size, horizon);
@@ -977,19 +1006,19 @@ function perceptionHorizon(size) {
     for (const degrees of [-30, -15, 15, 30]) {
       const y = horizon - degrees * step * (Math.PI / 180);
       const half = Math.abs(degrees) === 30 ? 18 : 11;
-      context.strokeStyle = "rgba(255, 255, 255, 0.28)";
+      context.strokeStyle = light ? "rgba(15, 23, 42, 0.45)" : "rgba(255, 255, 255, 0.28)";
       context.beginPath();
       context.moveTo(-half, y);
       context.lineTo(-4, y);
       context.moveTo(4, y);
       context.lineTo(half, y);
       context.stroke();
-      context.fillStyle = "rgba(226, 232, 240, 0.6)";
+      context.fillStyle = light ? "rgba(15, 23, 42, 0.82)" : "rgba(226, 232, 240, 0.6)";
       context.fillText(String(Math.abs(degrees)), 0, y);
     }
 
     // Roll pointer at top of rotating horizon
-    context.fillStyle = "#38bdf8";
+    context.fillStyle = light ? "#0284c7" : "#38bdf8";
     context.beginPath();
     context.moveTo(0, -radius + 2);
     context.lineTo(-4, -radius + 8);
@@ -999,7 +1028,7 @@ function perceptionHorizon(size) {
     context.restore();
 
     // Fixed outer bezel and bank ticks
-    context.strokeStyle = "rgba(255, 255, 255, 0.14)";
+    context.strokeStyle = light ? "rgba(15, 23, 42, 0.2)" : "rgba(255, 255, 255, 0.14)";
     context.lineWidth = 1.5;
     context.beginPath();
     context.arc(center, center, radius, 0, Math.PI * 2);
@@ -1008,7 +1037,9 @@ function perceptionHorizon(size) {
     for (const deg of [-45, -30, -15, 0, 15, 30, 45]) {
       const rad = (deg - 90) * Math.PI / 180;
       const inner = deg === 0 ? radius - 6 : radius - 4;
-      context.strokeStyle = deg === 0 ? "rgba(170, 123, 236, 0.9)" : "rgba(255, 255, 255, 0.28)";
+      context.strokeStyle = deg === 0
+        ? (light ? "rgba(109, 40, 217, 0.92)" : "rgba(170, 123, 236, 0.9)")
+        : (light ? "rgba(15, 23, 42, 0.35)" : "rgba(255, 255, 255, 0.28)");
       context.lineWidth = deg === 0 ? 1.8 : 1;
       context.beginPath();
       context.moveTo(center + Math.cos(rad) * inner, center + Math.sin(rad) * inner);
@@ -1017,7 +1048,7 @@ function perceptionHorizon(size) {
     }
 
     // Fixed center gull-wing datum
-    context.strokeStyle = "#aa7bec";
+    context.strokeStyle = light ? "#7c3aed" : "#aa7bec";
     context.lineWidth = 2;
     context.lineCap = "round";
     context.lineJoin = "round";
@@ -1028,12 +1059,13 @@ function perceptionHorizon(size) {
     context.lineTo(center + 5, center);
     context.lineTo(center + 14, center);
     context.stroke();
-    context.fillStyle = "#fff";
+    context.fillStyle = light ? "#0f172a" : "#fff";
     context.beginPath();
     context.arc(center, center, 2, 0, Math.PI * 2);
     context.fill();
   };
   draw(0, 0);
+  stage?.themeRepaints?.push(() => draw(lastRoll, lastPitch));
   return { canvas, draw };
 }
 
@@ -1218,18 +1250,25 @@ function perceptionVelocityBar() {
   };
 }
 
-function perceptionChartBlock(title, unit, canvas, colors) {
+function perceptionChartBlock(title, unit, canvas, colors, stage = null) {
   const block = gatewayEl("div", "chart-block");
   const head = gatewayEl("div", "chart-head");
   const legend = gatewayEl("span", "chart-legend");
+  const keyNodes = [];
   const valueNodes = "xyz".split("").map((axis, index) => {
     const item = gatewayEl("span", "chart-key-wrap");
     const key = gatewayEl("i", "chart-key", axis);
-    key.style.color = colors[index];
+    key.style.color = perceptionThemeColor(colors[index]);
+    keyNodes.push(key);
     const val = gatewayEl("span", "chart-val", "0.00");
     item.append(key, val);
     legend.append(item);
     return val;
+  });
+  stage?.themeRepaints?.push(() => {
+    keyNodes.forEach((key, index) => {
+      key.style.color = perceptionThemeColor(colors[index]);
+    });
   });
   head.append(gatewayEl("span", "chart-title", t(title)), gatewayEl("span", "chart-unit", unit), legend);
   block.append(head, canvas);
@@ -1388,7 +1427,7 @@ function perceptionGripperCard(board, stage, source) {
 
 function perceptionImuCard(board, stage, source) {
   const { body, markLive } = perceptionCard(board, "IMU", stage, source);
-  const horizon = perceptionHorizon(136);
+  const horizon = perceptionHorizon(136, stage);
   const roll = perceptionReadout("Roll");
   const pitch = perceptionReadout("Pitch");
   const yaw = perceptionReadout("Yaw");
@@ -1399,8 +1438,8 @@ function perceptionImuCard(board, stage, source) {
   const colors = ["#fb7185", "#34d399", "#38bdf8"];
   const gyro = perceptionSparkline(420, 68, colors, stage);
   const accel = perceptionSparkline(420, 68, colors, stage);
-  const gyroBlock = perceptionChartBlock("Angular velocity", "rad/s", gyro.canvas, colors);
-  const accelBlock = perceptionChartBlock("Linear acceleration", "m/s²", accel.canvas, colors);
+  const gyroBlock = perceptionChartBlock("Angular velocity", "rad/s", gyro.canvas, colors, stage);
+  const accelBlock = perceptionChartBlock("Linear acceleration", "m/s²", accel.canvas, colors, stage);
   const note = gatewayEl("p", "status-card-reason", t("No orientation estimate"));
   note.hidden = true;
   body.append(top, note, gyroBlock, accelBlock);
@@ -1798,6 +1837,9 @@ function perceptionMountScan(entry, main, stage) {
   perceptionObserveResize(stage, frame, () => {
     if (lastScan) drawGatewayScan(canvas, lastScan);
   });
+  stage.themeRepaints.push(() => {
+    if (lastScan) drawGatewayScan(canvas, lastScan);
+  });
   const view = gatewayOpenView(perceptionSourceOf(entry), {
     onBinary(layout, buffer) {
       const scan = gatewayDecodeScan(layout, buffer);
@@ -1827,6 +1869,9 @@ function perceptionMountGrid(entry, main, stage) {
   frame.append(legend.el);
   let lastGrid = null;
   perceptionObserveResize(stage, frame, () => {
+    if (lastGrid) drawGatewayGrid(canvas, lastGrid);
+  });
+  stage.themeRepaints.push(() => {
     if (lastGrid) drawGatewayGrid(canvas, lastGrid);
   });
   const view = gatewayOpenView(perceptionSourceOf(entry), {
@@ -1895,14 +1940,17 @@ function perceptionMountPose(entry, main, stage) {
     const scale = Math.min(width, height) / (2 * half);
     const toPx = (x, y) => [width / 2 + (x - centerX) * scale, height / 2 - (y - centerY) * scale];
     const step = half > 8 ? 5 : 1;
+    const light = perceptionIsLightTheme();
     context.lineWidth = 1;
     context.font = "10px 'JetBrains Mono', 'Noto Sans CJK SC', ui-monospace, SFMono-Regular, Menlo, monospace";
-    context.fillStyle = "rgba(107, 114, 128, 0.9)";
+    context.fillStyle = light ? "rgba(71, 85, 105, 0.9)" : "rgba(107, 114, 128, 0.9)";
     context.textAlign = "left";
     context.textBaseline = "bottom";
     for (let x = Math.floor((centerX - half) / step) * step; x <= centerX + half; x += step) {
       const [px] = toPx(x, centerY);
-      context.strokeStyle = x === 0 ? "rgba(170, 123, 236, 0.5)" : "rgba(255, 255, 255, 0.06)";
+      context.strokeStyle = x === 0
+        ? (light ? "rgba(124, 58, 237, 0.55)" : "rgba(170, 123, 236, 0.5)")
+        : (light ? "rgba(15, 23, 42, 0.09)" : "rgba(255, 255, 255, 0.06)");
       context.beginPath();
       context.moveTo(px, 0);
       context.lineTo(px, height);
@@ -1911,7 +1959,9 @@ function perceptionMountPose(entry, main, stage) {
     }
     for (let y = Math.floor((centerY - half) / step) * step; y <= centerY + half; y += step) {
       const [, py] = toPx(centerX, y);
-      context.strokeStyle = y === 0 ? "rgba(170, 123, 236, 0.5)" : "rgba(255, 255, 255, 0.06)";
+      context.strokeStyle = y === 0
+        ? (light ? "rgba(124, 58, 237, 0.55)" : "rgba(170, 123, 236, 0.5)")
+        : (light ? "rgba(15, 23, 42, 0.09)" : "rgba(255, 255, 255, 0.06)");
       context.beginPath();
       context.moveTo(0, py);
       context.lineTo(width, py);
@@ -1919,7 +1969,7 @@ function perceptionMountPose(entry, main, stage) {
       if (y) context.fillText((y > 0 ? "+" : "") + y + " m", 6, py - 3);
     }
     if (trail.length > 1) {
-      context.strokeStyle = "#60a5fa";
+      context.strokeStyle = light ? "#2563eb" : "#60a5fa";
       context.lineWidth = 2;
       context.lineJoin = "round";
       context.beginPath();
@@ -1934,7 +1984,7 @@ function perceptionMountPose(entry, main, stage) {
     context.save();
     context.translate(rx, ry);
     context.rotate(-pose.yaw);
-    context.fillStyle = "#34d399";
+    context.fillStyle = light ? "#059669" : "#34d399";
     context.beginPath();
     context.moveTo(11, 0);
     context.lineTo(-7, 8);
@@ -1948,6 +1998,7 @@ function perceptionMountPose(entry, main, stage) {
     if (!paintFrame) paintFrame = requestAnimationFrame(paint);
   };
   perceptionObserveResize(stage, map, paint);
+  stage.themeRepaints.push(schedulePaint);
   stage.dispose = () => {
     if (paintFrame) cancelAnimationFrame(paintFrame);
   };
@@ -3031,6 +3082,9 @@ perceptionNarrowMedia.addEventListener("change", () => {
 });
 document.addEventListener("keydown", perceptionOnKeydown);
 window.addEventListener("robonix:i18n", perceptionRelabel);
+window.addEventListener("robonix:theme", () => {
+  gatewayPerception.stage?.themeRepaints?.forEach((fn) => fn());
+});
 
 if (typeof cockpitBridge !== "undefined") {
   Object.assign(cockpitBridge.perception, {

@@ -792,9 +792,89 @@ function controlAdaptiveLidarRange(pts, fallback = 8) {
   return [2, 3, 4, 6, 8, 12].find((r) => r >= target) || fallback || 12;
 }
 
+function controlCanvasPalette() {
+  const light = typeof gatewayIsLightTheme === "function"
+    ? gatewayIsLightTheme()
+    : document.documentElement?.getAttribute("data-theme") === "light";
+  return light ? {
+    light: true,
+    ringMajor: "rgba(15, 23, 42, 0.16)",
+    ringMiniOuter: "rgba(15, 23, 42, 0.22)",
+    ringMiniInner: "rgba(15, 23, 42, 0.1)",
+    spokeMajor: "rgba(15, 23, 42, 0.16)",
+    spokeMinor: "rgba(15, 23, 42, 0.06)",
+    label: "rgba(51, 65, 85, 0.88)",
+    wedgeStart: "rgba(124, 58, 237, 0.14)",
+    wedgeEnd: "rgba(124, 58, 237, 0.02)",
+    fwdLabel: "rgba(109, 40, 217, 0.95)",
+    robotFill: "#7c3aed",
+    dotNear: "rgba(225, 29, 72, 0.96)",
+    dotMid: "rgba(217, 119, 6, 0.94)",
+    dotFar: "rgba(8, 145, 178, 0.9)",
+    vecNear: "rgba(225, 29, 72, 0.72)",
+    vecMid: "rgba(217, 119, 6, 0.62)",
+    haloNear: "rgba(225, 29, 72, 0.55)",
+    cloudAxis: "rgba(124, 58, 237, 0.28)",
+    cloudGrid: "rgba(15, 23, 42, 0.08)",
+    cloudFwd: "rgba(124, 58, 237, 0.55)",
+    cloudStops: [
+      "rgba(37, 99, 235, 0.62)",
+      "rgba(8, 145, 178, 0.9)",
+      "rgba(22, 163, 74, 0.92)",
+      "rgba(217, 119, 6, 0.95)",
+      "rgba(225, 29, 72, 0.96)",
+    ],
+    mapCloud: "#059669",
+    gnssEmptyRing: "rgba(15, 23, 42, 0.14)",
+    gnssAxis: "rgba(15, 23, 42, 0.1)",
+    gnssTrail: "#0284c7",
+    gnssAccFill: "rgba(124, 58, 237, 0.14)",
+    gnssAccStroke: "rgba(124, 58, 237, 0.55)",
+    gnssValid: "#059669",
+    gnssInvalid: "#64748b",
+  } : {
+    light: false,
+    ringMajor: "rgba(255, 255, 255, 0.09)",
+    ringMiniOuter: "rgba(255, 255, 255, 0.12)",
+    ringMiniInner: "rgba(255, 255, 255, 0.06)",
+    spokeMajor: "rgba(255, 255, 255, 0.1)",
+    spokeMinor: "rgba(255, 255, 255, 0.04)",
+    label: "rgba(156, 163, 175, 0.8)",
+    wedgeStart: "rgba(170, 123, 236, 0.16)",
+    wedgeEnd: "rgba(170, 123, 236, 0.02)",
+    fwdLabel: "rgba(170, 123, 236, 0.95)",
+    robotFill: "#aa7bec",
+    dotNear: "rgba(251, 113, 133, 0.95)",
+    dotMid: "rgba(251, 191, 36, 0.92)",
+    dotFar: "rgba(34, 211, 238, 0.84)",
+    vecNear: "rgba(251, 113, 133, 0.6)",
+    vecMid: "rgba(251, 191, 36, 0.5)",
+    haloNear: "rgba(251, 113, 133, 0.45)",
+    cloudAxis: "rgba(170, 123, 236, 0.22)",
+    cloudGrid: "rgba(255, 255, 255, 0.055)",
+    cloudFwd: "rgba(170, 123, 236, 0.45)",
+    cloudStops: [
+      "rgba(96, 165, 250, 0.48)",
+      "rgba(34, 211, 238, 0.88)",
+      "rgba(163, 230, 53, 0.92)",
+      "rgba(251, 191, 36, 0.94)",
+      "rgba(251, 113, 133, 0.94)",
+    ],
+    mapCloud: "#34d399",
+    gnssEmptyRing: "rgba(255, 255, 255, 0.08)",
+    gnssAxis: "rgba(255, 255, 255, 0.06)",
+    gnssTrail: "#38bdf8",
+    gnssAccFill: "rgba(170, 123, 236, 0.16)",
+    gnssAccStroke: "rgba(170, 123, 236, 0.5)",
+    gnssValid: "#34d399",
+    gnssInvalid: "#9ca3af",
+  };
+}
+
 function drawControlLidarRadar(canvas, frame, isMain = false) {
   const context = gatewayFitCanvas(canvas);
   if (!context || !frame) return { minDist: null, minDir: null, count: 0, maxRange: 8 };
+  const pal = controlCanvasPalette();
   const width = canvas.clientWidth;
   const height = canvas.clientHeight;
   const pad = isMain ? 40 : 10;
@@ -816,8 +896,8 @@ function drawControlLidarRadar(canvas, frame, isMain = false) {
   context.arc(cx, cy, radius, -Math.PI / 2 - 0.55, -Math.PI / 2 + 0.55);
   context.closePath();
   const wedge = context.createRadialGradient(cx, cy, 2, cx, cy, radius);
-  wedge.addColorStop(0, "rgba(170, 123, 236, 0.16)");
-  wedge.addColorStop(1, "rgba(170, 123, 236, 0.02)");
+  wedge.addColorStop(0, pal.wedgeStart);
+  wedge.addColorStop(1, pal.wedgeEnd);
   context.fillStyle = wedge;
   context.fill();
   context.restore();
@@ -827,11 +907,11 @@ function drawControlLidarRadar(canvas, frame, isMain = false) {
     const step = maxRange <= 4 ? 1 : maxRange <= 8 ? 2 : 3;
     context.font = "10.5px 'JetBrains Mono', 'Noto Sans CJK SC', ui-monospace, SFMono-Regular, Menlo, monospace";
     for (let r = step; r <= maxRange + 0.05; r += step) {
-      context.strokeStyle = "rgba(255, 255, 255, 0.09)";
+      context.strokeStyle = pal.ringMajor;
       context.beginPath();
       context.arc(cx, cy, r * scale, 0, Math.PI * 2);
       context.stroke();
-      context.fillStyle = "rgba(156, 163, 175, 0.8)";
+      context.fillStyle = pal.label;
       context.textAlign = "left";
       context.textBaseline = "bottom";
       context.fillText(`${r}m`, cx + 6, cy - r * scale + 11);
@@ -839,7 +919,7 @@ function drawControlLidarRadar(canvas, frame, isMain = false) {
   } else {
     // Mini radar: clean uncluttered concentric rings (no overlapping text labels).
     for (const frac of [0.34, 0.67, 1]) {
-      context.strokeStyle = frac === 1 ? "rgba(255, 255, 255, 0.12)" : "rgba(255, 255, 255, 0.06)";
+      context.strokeStyle = frac === 1 ? pal.ringMiniOuter : pal.ringMiniInner;
       context.beginPath();
       context.arc(cx, cy, radius * frac, 0, Math.PI * 2);
       context.stroke();
@@ -848,7 +928,7 @@ function drawControlLidarRadar(canvas, frame, isMain = false) {
 
   for (let deg = 0; deg < 360; deg += 45) {
     const rad = deg * Math.PI / 180;
-    context.strokeStyle = deg % 90 === 0 ? "rgba(255, 255, 255, 0.1)" : "rgba(255, 255, 255, 0.04)";
+    context.strokeStyle = deg % 90 === 0 ? pal.spokeMajor : pal.spokeMinor;
     context.beginPath();
     context.moveTo(cx, cy);
     context.lineTo(cx + Math.cos(rad) * radius, cy + Math.sin(rad) * radius);
@@ -856,14 +936,14 @@ function drawControlLidarRadar(canvas, frame, isMain = false) {
   }
 
   if (isMain) {
-    context.fillStyle = "rgba(170, 123, 236, 0.95)";
+    context.fillStyle = pal.fwdLabel;
     context.font = "600 10.5px 'JetBrains Mono', 'Noto Sans CJK SC', ui-monospace, SFMono-Regular, Menlo, monospace";
     context.textAlign = "center";
     context.textBaseline = "bottom";
     context.fillText("FWD", cx, cy - radius - 8);
   } else {
     // Minimal FWD pip at top rim
-    context.fillStyle = "rgba(170, 123, 236, 0.9)";
+    context.fillStyle = pal.fwdLabel;
     context.beginPath();
     context.arc(cx, cy - radius, 2.2, 0, Math.PI * 2);
     context.fill();
@@ -888,9 +968,9 @@ function drawControlLidarRadar(canvas, frame, isMain = false) {
     if (dist > maxRange) continue;
     const px = cx - ry * scale;
     const py = cy - rx * scale;
-    if (dist < 0.8) context.fillStyle = "rgba(251, 113, 133, 0.95)";
-    else if (dist < 1.8) context.fillStyle = "rgba(251, 191, 36, 0.92)";
-    else context.fillStyle = "rgba(34, 211, 238, 0.84)";
+    if (dist < 0.8) context.fillStyle = pal.dotNear;
+    else if (dist < 1.8) context.fillStyle = pal.dotMid;
+    else context.fillStyle = pal.dotFar;
     context.beginPath();
     context.arc(px, py, dotRadius, 0, Math.PI * 2);
     context.fill();
@@ -903,7 +983,7 @@ function drawControlLidarRadar(canvas, frame, isMain = false) {
     if (isMain && minDist < 3) {
       context.save();
       context.setLineDash([4, 4]);
-      context.strokeStyle = minDist < 0.8 ? "rgba(251, 113, 133, 0.6)" : "rgba(251, 191, 36, 0.5)";
+      context.strokeStyle = minDist < 0.8 ? pal.vecNear : pal.vecMid;
       context.lineWidth = 1.2;
       context.beginPath();
       context.moveTo(cx, cy);
@@ -911,7 +991,7 @@ function drawControlLidarRadar(canvas, frame, isMain = false) {
       context.stroke();
       context.restore();
     } else if (!isMain && minDist < 0.8) {
-      context.strokeStyle = "rgba(251, 113, 133, 0.45)";
+      context.strokeStyle = pal.haloNear;
       context.lineWidth = 1.5;
       context.beginPath();
       context.arc(cx, cy, Math.max(10, minDist * scale), 0, Math.PI * 2);
@@ -920,7 +1000,7 @@ function drawControlLidarRadar(canvas, frame, isMain = false) {
   }
 
   // Ego robot marker pointing UP.
-  context.fillStyle = "#aa7bec";
+  context.fillStyle = pal.robotFill;
   context.beginPath();
   context.moveTo(cx, cy - (isMain ? 9 : 6.5));
   context.lineTo(cx - (isMain ? 6 : 4.5), cy + (isMain ? 6 : 4.5));
@@ -978,18 +1058,20 @@ function controlBuildCloudFrame(xyz) {
   };
 }
 
-function controlCloudHeightColor(ratio) {
+function controlCloudHeightColor(ratio, stops) {
+  const paletteStops = stops || controlCanvasPalette().cloudStops;
   const tNorm = Math.max(0, Math.min(1, ratio));
-  if (tNorm < 0.16) return "rgba(96, 165, 250, 0.48)";
-  if (tNorm < 0.45) return "rgba(34, 211, 238, 0.88)";
-  if (tNorm < 0.72) return "rgba(163, 230, 53, 0.92)";
-  if (tNorm < 0.9) return "rgba(251, 191, 36, 0.94)";
-  return "rgba(251, 113, 133, 0.94)";
+  if (tNorm < 0.16) return paletteStops[0];
+  if (tNorm < 0.45) return paletteStops[1];
+  if (tNorm < 0.72) return paletteStops[2];
+  if (tNorm < 0.9) return paletteStops[3];
+  return paletteStops[4];
 }
 
 function drawControlPointCloud(canvas, frame, isMain = false) {
   const context = gatewayFitCanvas(canvas);
   if (!context || !frame) return { count: 0, span: 4, zLow: 0, zHigh: 1, minDist: null, minDir: null };
+  const pal = controlCanvasPalette();
   const width = canvas.clientWidth;
   const height = canvas.clientHeight;
   const span = (isMain && gatewayControl.lidarRange) ? gatewayControl.lidarRange : (frame.span || 4);
@@ -1016,7 +1098,7 @@ function drawControlPointCloud(canvas, frame, isMain = false) {
   context.lineWidth = 1;
   for (let v = -span; v <= span + 0.01; v += step) {
     const isAxis = Math.abs(v) < 0.01;
-    context.strokeStyle = isAxis ? "rgba(170, 123, 236, 0.22)" : "rgba(255, 255, 255, 0.055)";
+    context.strokeStyle = isAxis ? pal.cloudAxis : pal.cloudGrid;
     const [a0, b0] = project(-span, v, zFloor);
     const [a1, b1] = project(span, v, zFloor);
     const [c0, d0] = project(v, -span, zFloor);
@@ -1032,7 +1114,7 @@ function drawControlPointCloud(canvas, frame, isMain = false) {
   // Forward direction tick on floor
   const [fx0, fy0] = project(0, 0, zFloor);
   const [fx1, fy1] = project(span * 0.7, 0, zFloor);
-  context.strokeStyle = "rgba(170, 123, 236, 0.45)";
+  context.strokeStyle = pal.cloudFwd;
   context.beginPath();
   context.moveTo(fx0, fy0);
   context.lineTo(fx1, fy1);
@@ -1050,13 +1132,13 @@ function drawControlPointCloud(canvas, frame, isMain = false) {
     if (Math.abs(rx) > span * 1.15 || Math.abs(ry) > span * 1.15) continue;
     const [px, py] = project(rx, ry, rz);
     if (px < -4 || px > width + 4 || py < -4 || py > height + 4) continue;
-    context.fillStyle = controlCloudHeightColor((rz - frame.zLow) / zSpan);
+    context.fillStyle = controlCloudHeightColor((rz - frame.zLow) / zSpan, pal.cloudStops);
     context.fillRect(px - ptSize * 0.5, py - ptSize * 0.5, ptSize, ptSize);
   }
 
   // Robot marker on floor origin
   const [rx0, ry0] = project(0, 0, 0);
-  context.fillStyle = "#aa7bec";
+  context.fillStyle = pal.robotFill;
   context.beginPath();
   context.arc(rx0, ry0, isMain ? 4.5 : 3.2, 0, Math.PI * 2);
   context.fill();
@@ -1108,7 +1190,8 @@ function drawControlMiniMap(canvas, { grid, pose, clouds = [] }) {
     ctx.drawImage(gatewayGridRaster(grid), 0, -h, w, h);
     ctx.restore();
   }
-  ctx.fillStyle = "#34d399";
+  const pal = controlCanvasPalette();
+  ctx.fillStyle = pal.mapCloud;
   for (const points of clouds) {
     for (let i = 0; i < points.length; i += 3) ctx.fillRect(px(points[i]), py(points[i + 1]), 1.5, 1.5);
   }
@@ -1116,7 +1199,7 @@ function drawControlMiniMap(canvas, { grid, pose, clouds = [] }) {
     ctx.save();
     ctx.translate(px(pose.x), py(pose.y));
     ctx.rotate(-pose.yaw);
-    ctx.fillStyle = "#aa7bec";
+    ctx.fillStyle = pal.robotFill;
     ctx.beginPath();
     ctx.moveTo(6, 0);
     ctx.lineTo(-4, -3.8);
@@ -1132,17 +1215,18 @@ function drawControlMiniMap(canvas, { grid, pose, clouds = [] }) {
 function drawControlGnssPlot(canvas, trail, data, isMain = false) {
   const context = gatewayFitCanvas(canvas);
   if (!context) return;
+  const pal = controlCanvasPalette();
   const width = canvas.clientWidth;
   const height = canvas.clientHeight;
   if (!trail.length) {
     if (isMain) {
-      context.fillStyle = "rgba(156, 163, 175, 0.6)";
+      context.fillStyle = pal.label;
       context.font = "10.5px 'JetBrains Mono', 'Noto Sans CJK SC', ui-monospace, SFMono-Regular, Menlo, monospace";
       context.textAlign = "center";
       context.textBaseline = "middle";
       context.fillText(t(data ? "No position to plot" : "Waiting for data"), width / 2, height / 2);
     } else {
-      context.strokeStyle = "rgba(255, 255, 255, 0.08)";
+      context.strokeStyle = pal.gnssEmptyRing;
       context.beginPath();
       context.arc(width / 2, height / 2, Math.min(width, height) * 0.3, 0, Math.PI * 2);
       context.stroke();
@@ -1167,7 +1251,7 @@ function drawControlGnssPlot(canvas, trail, data, isMain = false) {
   const scale = Math.min((width - pad * 2) / (half * 2), (height - pad * 2) / (half * 2));
   const toPx = (x, y) => [width / 2 + (x - midX) * scale, height / 2 - (y - midY) * scale];
 
-  context.strokeStyle = "rgba(255, 255, 255, 0.06)";
+  context.strokeStyle = pal.gnssAxis;
   context.lineWidth = 1;
   const [ox, oy] = toPx(0, 0);
   context.beginPath();
@@ -1178,7 +1262,7 @@ function drawControlGnssPlot(canvas, trail, data, isMain = false) {
   context.stroke();
 
   if (isMain) {
-    context.fillStyle = "rgba(156, 163, 175, 0.65)";
+    context.fillStyle = pal.label;
     context.font = "9.5px 'JetBrains Mono', 'Noto Sans CJK SC', ui-monospace, SFMono-Regular, Menlo, monospace";
     context.textAlign = "right";
     context.textBaseline = "top";
@@ -1186,7 +1270,7 @@ function drawControlGnssPlot(canvas, trail, data, isMain = false) {
   }
 
   if (trail.length > 1) {
-    context.strokeStyle = "#38bdf8";
+    context.strokeStyle = pal.gnssTrail;
     context.lineWidth = isMain ? 2.2 : 1.5;
     context.lineJoin = "round";
     context.beginPath();
@@ -1201,15 +1285,15 @@ function drawControlGnssPlot(canvas, trail, data, isMain = false) {
   const [cx, cy] = toPx(trail[trail.length - 1][0], trail[trail.length - 1][1]);
   if (data?.valid && data.accuracy > 0) {
     const accR = Math.min(Math.max(4, data.accuracy * scale), Math.min(width, height) * 0.4);
-    context.fillStyle = "rgba(170, 123, 236, 0.16)";
-    context.strokeStyle = "rgba(170, 123, 236, 0.5)";
+    context.fillStyle = pal.gnssAccFill;
+    context.strokeStyle = pal.gnssAccStroke;
     context.beginPath();
     context.arc(cx, cy, accR, 0, Math.PI * 2);
     context.fill();
     context.stroke();
   }
 
-  context.fillStyle = data?.valid ? "#34d399" : "#9ca3af";
+  context.fillStyle = data?.valid ? pal.gnssValid : pal.gnssInvalid;
   context.beginPath();
   context.arc(cx, cy, isMain ? 5 : 3, 0, Math.PI * 2);
   context.fill();
@@ -2961,6 +3045,13 @@ function bindGatewayControl() {
 }
 
 window.addEventListener("robonix:i18n", controlRelabel);
+window.addEventListener("robonix:theme", () => {
+  if (!gatewayControl.catalog) return;
+  controlRenderSensors();
+  for (const sourceId of gatewayControl.sensorViews.keys()) {
+    controlRepaintSensor(sourceId);
+  }
+});
 bindGatewayControl();
 
 if (typeof cockpitBridge !== "undefined") {

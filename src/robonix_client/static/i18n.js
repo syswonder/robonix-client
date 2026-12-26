@@ -1227,6 +1227,10 @@
     "Thinking... ({seconds}s)": "正在思考...（{seconds}秒）",
     "Compacting conversation context ({detail})...": "正在压缩对话上下文（{detail}）...",
     "Context compacted: {before} → {after} tokens (saved {pct}%, {evicted} msgs folded)": "上下文已压缩：{before} → {after} tokens（节省 {pct}%，合并 {evicted} 条消息）",
+    "Theme": "主题",
+    "Switch theme": "切换主题",
+    "Dark": "夜间",
+    "Light": "日间",
   };
 
   // Legacy status rows stored the translated text instead of the key. Build a

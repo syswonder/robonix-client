@@ -871,5 +871,6 @@ export function bindAgentControls() {
     }
   });
   window.addEventListener("robonix:i18n", () => renderAgentControls());
+  window.addEventListener("robonix:theme", () => renderAgentControls());
   renderAgentControls();
 }
