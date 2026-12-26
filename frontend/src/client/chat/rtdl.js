@@ -1268,18 +1268,10 @@ export function makeBehaviorTreeSvg(treeRoot, plan, resultMaps, runningIndex, on
     rect.setAttribute("height", String(h));
     rect.setAttribute("rx", "6");
 
-    const accent = document.createElementNS(ns, "rect");
-    accent.setAttribute("class", "bt-node-accent");
-    accent.setAttribute("x", "0");
-    accent.setAttribute("y", "4");
-    accent.setAttribute("width", "2.5");
-    accent.setAttribute("height", String(h - 8));
-    accent.setAttribute("rx", "1.25");
-
     const badgeW = kindMeta.tag.length >= 6 ? 36 : kindMeta.tag.length >= 4 ? 26 : 22;
     const kindBadge = document.createElementNS(ns, "rect");
     kindBadge.setAttribute("class", "bt-node-kind-badge");
-    kindBadge.setAttribute("x", "6");
+    kindBadge.setAttribute("x", "8");
     kindBadge.setAttribute("y", "5.5");
     kindBadge.setAttribute("width", String(badgeW));
     kindBadge.setAttribute("height", "11.5");
@@ -1287,12 +1279,12 @@ export function makeBehaviorTreeSvg(treeRoot, plan, resultMaps, runningIndex, on
 
     const kindText = document.createElementNS(ns, "text");
     kindText.setAttribute("class", "bt-node-kind-text");
-    kindText.setAttribute("x", String(6 + badgeW / 2));
+    kindText.setAttribute("x", String(8 + badgeW / 2));
     kindText.setAttribute("y", "13.8");
     kindText.setAttribute("text-anchor", "middle");
     kindText.textContent = kindMeta.tag;
 
-    const titleX = 6 + badgeW + 5;
+    const titleX = 8 + badgeW + 5;
     const maxTitlePx = Math.max(20, w - titleX - 8);
     const nodeTitle = document.createElementNS(ns, "text");
     nodeTitle.setAttribute("class", "bt-node-title");
@@ -1309,7 +1301,7 @@ export function makeBehaviorTreeSvg(treeRoot, plan, resultMaps, runningIndex, on
     nodeMeta.setAttribute("text-anchor", "start");
     nodeMeta.textContent = fitTextToWidth(metaText, maxMetaPx, 7.5);
 
-    g.append(title, rect, accent, kindBadge, kindText, nodeTitle, nodeMeta);
+    g.append(title, rect, kindBadge, kindText, nodeTitle, nodeMeta);
     g.addEventListener("click", () => onSelect(node, status, resultForNode(node, resultMaps)));
     canvas.appendChild(g);
   });

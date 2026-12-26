@@ -2042,33 +2042,11 @@ h2 {
   stroke: rgba(50, 165, 148, 0.8);
 }
 
-.bt-node .bt-node-accent {
-  fill: #7f9198;
-  stroke: none !important;
-  filter: none !important;
-  animation: none !important;
-}
 
-.bt-node.kind-sequence .bt-node-accent {
-  fill: #4ea8b6;
-}
 
-.bt-node.kind-parallel .bt-node-accent {
-  fill: #9d7fe6;
-}
 
-.bt-node.kind-if .bt-node-accent {
-  fill: #e5ad38;
-}
 
-.bt-node.kind-repeat .bt-node-accent,
-.bt-node.kind-while .bt-node-accent {
-  fill: #3fc1a0;
-}
 
-.bt-node.kind-leaf .bt-node-accent {
-  fill: #5897c9;
-}
 
 .bt-node .bt-node-kind-badge {
   filter: none !important;
@@ -2520,9 +2498,6 @@ body.session-dialog-open {
   stroke: color-mix(in srgb, var(--success) 85%, transparent);
 }
 
-.bt-node.status-success .bt-node-accent {
-  fill: var(--success);
-}
 
 .bt-node.status-success text {
   fill: #edf4f0;
@@ -2538,9 +2513,6 @@ body.session-dialog-open {
   stroke-width: 1.5;
 }
 
-.bt-node.status-running .bt-node-accent {
-  fill: var(--warning);
-}
 
 .bt-node.status-running text {
   fill: #f4f1e8;
@@ -2560,9 +2532,6 @@ body.session-dialog-open {
   stroke: color-mix(in srgb, var(--danger) 85%, transparent);
 }
 
-.bt-node.status-failed .bt-node-accent {
-  fill: var(--danger);
-}
 
 .bt-node.status-failed text {
   fill: #fff2ef;
@@ -2577,9 +2546,6 @@ body.session-dialog-open {
   stroke: rgba(98, 115, 122, 0.72);
 }
 
-.bt-node.status-pending .bt-node-accent {
-  fill: #62747a;
-}
 
 .bt-node.status-pending text {
   fill: #c9d2d4;
