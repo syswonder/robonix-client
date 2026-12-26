@@ -965,12 +965,12 @@ h2 {
   color: #fda4af;
 }
 
-/* Blockquotes & GFM Callouts */
+/* Blockquotes & GFM Callouts (uniform 1px border, no left accent stripe) */
 .message.agent blockquote {
   margin: 10px 0;
-  padding: 6px 12px;
-  border-left: 3px solid rgba(170, 123, 236, 0.48);
-  border-radius: 0 8px 8px 0;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
   background: rgba(255, 255, 255, 0.025);
   color: rgba(226, 232, 240, 0.85);
 }
@@ -983,7 +983,6 @@ h2 {
   padding: 10px 14px;
   border-radius: 10px;
   border: 1px solid var(--line);
-  border-left-width: 3px;
   background: rgba(255, 255, 255, 0.025);
 }
 
@@ -1005,32 +1004,32 @@ h2 {
 .md-callout-body > :last-child { margin-bottom: 0; }
 
 .md-callout-note {
-  border-left-color: var(--blue);
-  background: color-mix(in srgb, var(--blue) 7%, transparent);
+  border-color: color-mix(in srgb, var(--blue) 22%, var(--line));
+  background: color-mix(in srgb, var(--blue) 6%, transparent);
 }
 .md-callout-note .md-callout-title { color: var(--blue); }
 
 .md-callout-tip {
-  border-left-color: var(--success);
-  background: color-mix(in srgb, var(--success) 7%, transparent);
+  border-color: color-mix(in srgb, var(--success) 22%, var(--line));
+  background: color-mix(in srgb, var(--success) 6%, transparent);
 }
 .md-callout-tip .md-callout-title { color: var(--success); }
 
 .md-callout-important {
-  border-left-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 24%, var(--line));
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
 }
 .md-callout-important .md-callout-title { color: var(--accent); }
 
 .md-callout-warning {
-  border-left-color: var(--warning);
-  background: color-mix(in srgb, var(--warning) 8%, transparent);
+  border-color: color-mix(in srgb, var(--warning) 24%, var(--line));
+  background: color-mix(in srgb, var(--warning) 6%, transparent);
 }
 .md-callout-warning .md-callout-title { color: var(--warning); }
 
 .md-callout-caution {
-  border-left-color: var(--danger);
-  background: color-mix(in srgb, var(--danger) 8%, transparent);
+  border-color: color-mix(in srgb, var(--danger) 24%, var(--line));
+  background: color-mix(in srgb, var(--danger) 6%, transparent);
 }
 .md-callout-caution .md-callout-title { color: var(--danger); }
 
