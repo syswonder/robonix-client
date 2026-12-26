@@ -49,6 +49,7 @@ test('sidebar new chat starts one session from settings and preserves the previo
     return state.sessionId;
   });
   await openSidebar(page);
+  await expect(nav).not.toHaveClass(/\bactive\b/);
   await expect(nav).toHaveAccessibleName('新对话');
   await page.evaluate(() => window.RobonixI18N.setLang('en'));
   await expect(nav).toHaveAccessibleName('New chat');
@@ -69,10 +70,14 @@ test('sidebar new chat starts one session from settings and preserves the previo
   expect(await page.evaluate(() => state.sessionId)).not.toBe(original);
   await expect(page.locator('#newSessionAction')).toBeVisible();
   await openSidebar(page);
+  await expect(nav).toHaveClass(/\bactive\b/);
   await expect(nav).toHaveText('New chat');
   await page.locator('.history-open').filter({ hasText: 'Original task' }).click();
   await expect(page.locator('.message.user')).toContainText('Original task');
   expect(await page.evaluate(() => state.sessionId)).toBe(original);
+  await openSidebar(page);
+  await expect(nav).not.toHaveClass(/\bactive\b/);
+  await expect(page.locator('.history-item.active')).toHaveCount(1);
 });
 
 test('sidebar new chat exposes a running task and the active history entry reopens it', async ({ page }) => {
@@ -95,6 +100,9 @@ test('sidebar new chat exposes a running task and the active history entry reope
   await page.locator('.history-item.active .history-open').click();
   await expect(page.locator('.message.user')).toContainText('Running task');
   expect(await page.evaluate(() => state.sessionId)).toBe(original);
+  await openSidebar(page);
+  await expect(page.locator('#navChatBtn')).not.toHaveClass(/\bactive\b/);
+  await expect(page.locator('.history-item.active')).toHaveCount(1);
 });
 
 test('structured chat error shows localized details without replay or stored diagnostics', async ({ page }) => {

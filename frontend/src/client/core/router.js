@@ -84,6 +84,13 @@ export function setWorkspaceMode(nextMode, options = {}) {
   setTimeout(() => window.dispatchEvent(new Event("resize")), 60);
 }
 
+export function syncNewChatNavState() {
+  const navChatBtn = maybe("navChatBtn");
+  if (!navChatBtn) return;
+  const inHistory = state.history.some((item) => item.id === state.sessionId);
+  navChatBtn.classList.toggle("active", state.activePage === "chat" && !inHistory);
+}
+
 export function activatePage(rawName) {
   const resolved = resolveWorkspacePage(rawName) || resolveWorkspacePage("chat");
   if (!resolved) return;
@@ -114,11 +121,16 @@ export function activatePage(rawName) {
     }
   } catch (_) {}
   document.querySelectorAll("[data-page]").forEach((button) => {
+    if (button.id === "navChatBtn") {
+      button.removeAttribute("aria-current");
+      return;
+    }
     const current = button.dataset.page === name;
     button.classList.toggle("active", current);
-    if (current && button.id !== "navChatBtn") button.setAttribute("aria-current", "page");
+    if (current) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
   });
+  syncNewChatNavState();
   maybe("settingsTriggerBtn")?.classList.toggle("current-section", name === "audio" || name === "settings");
   document.querySelectorAll("[data-page-panel]").forEach((panel) => panel.classList.toggle("active", panel.dataset.pagePanel === name));
   syncWorkspaceModeUi();

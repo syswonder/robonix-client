@@ -1,7 +1,7 @@
 import { addStatusLine, addTimeline, autoGrowInput, clearTurnState, renderMessages, renderTimeline } from "./messages.js";
 import { renderPlan, treeViewStates } from "./rtdl.js";
 import { $, clear, formatConversationTime, maybe, t } from "../core/dom.js";
-import { activatePage } from "../core/router.js";
+import { activatePage, syncNewChatNavState } from "../core/router.js";
 import { collectSettings } from "../core/settings.js";
 import { CONVERSATION_INDEX_KEY, CONVERSATION_KEY_PREFIX, LEGACY_CONVERSATIONS_KEY, MAX_CONVERSATIONS, getSessionId, pendingRenders, state } from "../core/state.js";
 
@@ -655,6 +655,7 @@ export function restoreSessionListState() {
 
 export function renderHistory() {
   pendingRenders.delete("history");
+  syncNewChatNavState();
   const root = $("historyList");
   if (!root) return;
   // Every save re-rendered the sidebar; with saves per event that rebuilt 30
