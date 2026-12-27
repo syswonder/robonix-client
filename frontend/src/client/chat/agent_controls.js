@@ -623,7 +623,9 @@ function renderTelemetryTriggerAndPopover() {
   const dot = maybe("telemetryDot");
   const label = maybe("telemetryLabel");
   const metrics = state.pilotRuntime?.telemetry || null;
-  const health = metrics?.health || "stable";
+  const health = ["stable", "recovering", "degraded", "error"].includes(metrics?.health)
+    ? metrics.health
+    : "unknown";
 
   if (dot) {
     dot.className = `health-dot ${health}`;
@@ -664,7 +666,9 @@ function renderTelemetryTriggerAndPopover() {
       ? t("Error")
       : health === "degraded"
         ? t("Degraded")
-        : t("Stable");
+        : health === "stable"
+          ? t("Stable")
+          : t("Unknown");
   healthPill.textContent = healthText;
   header.append(title, healthPill);
   pop.appendChild(header);

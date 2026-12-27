@@ -987,3 +987,25 @@ test('Executor preserves polled outcomes and does not finish calls still being v
   });
   await expect(camera.locator('.execution-summary-status')).toHaveText('failed');
 });
+
+for (const [health, expected] of [[undefined, 'unknown'], ['stable', 'stable'], ['unexpected', 'unknown']]) {
+  test(`telemetry health is ${expected} for ${health ?? 'missing'} data`, async ({page}) => {
+    await page.route('**/api/**', route => {
+      const url = new URL(route.request().url());
+      const json = url.pathname === '/api/pilot/runtime'
+        ? { supported: true, meta: health ? { telemetry: { health } } : {} }
+        : { available: false };
+      return route.fulfill({json});
+    });
+    await page.goto('/#chat');
+    await page.waitForFunction(() => typeof state !== 'undefined' && state.pilotRuntimeSupported);
+    await page.evaluate(() => window.RobonixI18N.setLang('en'));
+    await page.locator('#telemetryTrigger').click();
+    const dot = page.locator('#telemetryDot');
+    await expect(dot).toHaveClass('health-dot ' + expected);
+    const pill = page.locator('#telemetryPopover .health-pill');
+    await expect(pill).toHaveText(expected === 'stable' ? 'Stable' : 'Unknown');
+    const color = await dot.evaluate(el => getComputedStyle(el).backgroundColor);
+    await expect(pill).toHaveCSS('color', color);
+  });
+}

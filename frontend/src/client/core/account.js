@@ -8,6 +8,7 @@ const AUTH_STORAGE_PREFIX = "robonix.keystone.auth.";
 let lastScopeKey = null;
 let accountModalMode = "login"; // "login" | "register" | "change-password" | "profile"
 let pendingPasswordChangeToken = "";
+let pendingPasswordChangeExpiry = 0;
 let pendingPasswordChangeCurrent = "";
 let accountModalReturnFocus = null;
 
@@ -309,6 +310,7 @@ export function closeAccountModal() {
   if (!modal || modal.hidden) return;
   modal.hidden = true;
   pendingPasswordChangeToken = "";
+  pendingPasswordChangeExpiry = 0;
   pendingPasswordChangeCurrent = "";
   setAccountError("");
   for (const id of [
@@ -353,9 +355,8 @@ async function handleLoginSubmit(event) {
       pendingPasswordChangeToken = data.sessionToken;
       pendingPasswordChangeCurrent = password;
       state.account.atlasEndpoint = atlas;
-      state.account.sessionToken = data.sessionToken;
-      state.account.expiresAtMs = data.expiresAtMs || 0;
-      state.account.passwordChangeRequired = true;
+      // Keep first-login credentials local to this dialog until the change succeeds.
+      pendingPasswordChangeExpiry = data.expiresAtMs || 0;
       accountModalMode = "change-password";
       renderAccountModalMode();
       maybe("accountNewPassword")?.focus();
@@ -457,6 +458,7 @@ async function handlePasswordChangeSubmit(event) {
       return;
     }
     const atlas = state.account.atlasEndpoint || settings.atlasEndpoint;
+    if (pendingPasswordChangeToken) state.account.expiresAtMs = pendingPasswordChangeExpiry;
     state.account.sessionToken = token;
     state.account.user = data.user || state.account.user;
     state.account.authenticated = true;
