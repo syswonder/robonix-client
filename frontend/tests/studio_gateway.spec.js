@@ -418,8 +418,8 @@ test("Studio keeps a stalled direct connection recoverable across directory poll
   await page.route("**/api/gateway/v1/links", route => route.fulfill(mode === "offline"
     ? { status: 502 } : { json: { links: mode === "empty" ? [] : links } }));
   await page.route("http://proxy.test/**", route => route.fulfill({ body: "Proxy ready" }));
-  await page.route("http://direct.test/**", route => route.request().isNavigationRequest()
-    && route.request().frame().parentFrame() ? undefined : route.fulfill({ body: "Direct tab" }));
+  await page.context().route("http://direct.test/**", route => route.fulfill({ body: "Direct tab" }));
+  await page.route("http://direct.test/**", () => {}); // Leave iframe navigation pending.
   await page.goto("/#studio");
   await expect(page.locator("#studioEmptyScanBtn")).toHaveText("Retry connection");
   mode = "empty";
@@ -435,6 +435,11 @@ test("Studio keeps a stalled direct connection recoverable across directory poll
     await expect(page.locator("#studioLinkSwitchProxy")).toBeVisible({ timeout: 13000 });
     await page.waitForResponse("**/api/gateway/v1/links");
     await expect(page.locator("#studioLinkNoticeOpen")).toHaveAttribute("href", link.direct_url);
+    const popup = page.waitForEvent("popup");
+    await page.locator("#studioLinkNoticeOpen").click();
+    const tab = await popup;
+    await expect(tab.locator("body")).toHaveText("Direct tab");
+    await tab.close();
     await page.locator("#studioLinkSwitchProxy").click();
     await expect(page.locator("#studioFrame")).toHaveAttribute("src", link.panel_url);
     await expect(page.locator("#studioLinkNotice")).toBeHidden();
