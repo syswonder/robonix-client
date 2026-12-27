@@ -748,7 +748,16 @@ test("Vitals switches language mid-warning and cancels or confirms local history
   for (const [lang, battery] of [["zh", "电池"], ["en", "Battery"], ["zh", "电池"]]) {
     await page.evaluate(lang => window.RobonixI18N.setLang(lang), lang);
     await expect(page.locator("#vitalsWarningTitle")).toHaveText(battery);
-    await expect(page.locator("#vitalsWarningDetail")).toContainText("controller offline");
+    const detail = page.locator("#vitalsWarningDetail");
+    if (lang === "zh") {
+      await expect(detail).toContainText("电池控制器离线");
+      await expect(detail.locator("details")).not.toHaveAttribute("open", "");
+      await detail.locator("summary").click();
+      await expect(detail.locator("details")).toHaveJSProperty("open", true);
+    } else {
+      await expect(detail.locator("summary")).toHaveCount(0);
+    }
+    await expect(detail).toContainText("controller offline");
   }
   await page.locator("#vitalsWarningDismissAll").click();
   await expect(page.locator("#vitalsSoftwareList")).toContainText("运行中");

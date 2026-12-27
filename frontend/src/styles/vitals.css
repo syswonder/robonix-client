@@ -1224,7 +1224,7 @@
   text-transform: uppercase;
 }
 
-.vitals-alert-copy p {
+.vitals-alert-detail {
   margin: 0;
   overflow-wrap: anywhere;
   color: var(--text-secondary);
@@ -1344,7 +1344,18 @@
   letter-spacing: 0;
 }
 
-.vitals-warning-dialog>p {
+.vitals-original {
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.vitals-original summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+
+#vitalsWarningDetail {
   margin: 0;
   padding: 16px 16px 10px;
   overflow-wrap: anywhere;

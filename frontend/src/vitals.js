@@ -1,3 +1,4 @@
+import { localizedDetail } from "./vitals-detail.mjs";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
@@ -61,6 +62,24 @@ const t = (key, params) => (window.RobonixI18N
   )));
 
 const byId = (id) => document.getElementById(id);
+
+function reportText(raw) {
+  return localizedDetail(raw, window.RobonixI18N);
+}
+
+function renderAlertDetail(node, raw, fallback) {
+  const text = reportText(raw);
+  const translated = raw && text !== raw;
+  const foreign = !translated && window.RobonixI18N?.lang() === "zh" && /[a-z]/i.test(raw || "");
+  node.textContent = !raw ? t(fallback) : foreign ? `${t("Reported message")}：${raw}` : text;
+  if (!translated) return;
+  const original = document.createElement("details");
+  original.className = "vitals-original";
+  const summary = document.createElement("summary");
+  summary.textContent = t("Original report");
+  original.append(summary, document.createTextNode(raw));
+  node.appendChild(original);
+}
 
 function confirmAlertClear(message) {
   const dialog = byId("vitalsClearDialog");
@@ -1707,10 +1726,9 @@ class VitalsDashboard {
     const source = document.createElement("span");
     source.textContent = `${t(alert.sourceType || "source")} · ${!alert.status || alert.status === "active" ? t("Ongoing") : t(alert.status)}`;
     heading.append(title, source);
-    const detail = document.createElement("p");
-    // Details are backend-provided English sentences: run them through t() so
-    // the keys the zh-CN table carries (e.g. "Hardware health anomaly") apply.
-    detail.textContent = t(alert.detail || "Health anomaly reported");
+    const detail = document.createElement("div");
+    detail.className = "vitals-alert-detail";
+    renderAlertDetail(detail, alert.detail, "Health anomaly reported");
     const meta = document.createElement("div");
     meta.className = "vitals-alert-meta";
     const firstSeen = document.createElement("span");
@@ -1805,7 +1823,7 @@ class VitalsDashboard {
     dialog?.setAttribute("data-severity", safeHealth(alert.severity));
     if (byId("vitalsWarningSeverity")) byId("vitalsWarningSeverity").textContent = t(safeHealth(alert.severity).toUpperCase());
     if (byId("vitalsWarningTitle")) byId("vitalsWarningTitle").textContent = t(alert.label) || t("Robot alert");
-    if (byId("vitalsWarningDetail")) byId("vitalsWarningDetail").textContent = t(alert.detail || "A health anomaly requires attention.");
+    if (byId("vitalsWarningDetail")) renderAlertDetail(byId("vitalsWarningDetail"), alert.detail, "A health anomaly requires attention.");
     if (byId("vitalsWarningSource")) byId("vitalsWarningSource").textContent = `${t(alert.sourceType)}: ${alert.sourceId}`;
     if (byId("vitalsWarningTime")) byId("vitalsWarningTime").textContent = formatDateTime(alert.firstSeenAtMs);
     if (byId("vitalsWarningInspect")) {
@@ -2096,7 +2114,7 @@ class VitalsDashboard {
       this.detailRow(t("Signals"), String(health?.signalCount || 0)),
       this.detailRow(t("Source"), health?.sourceComponentId || component.id),
     );
-    if (health?.detail) status.appendChild(this.detailRow(t("Detail"), health.detail));
+    if (health?.detail) status.appendChild(this.detailRow(t("Detail"), reportText(health.detail)));
     root?.appendChild(status);
 
     const signalSection = this.inspectorSection(t("Signals"));
@@ -2118,7 +2136,7 @@ class VitalsDashboard {
         const key = document.createElement("strong");
         key.textContent = signal.key;
         const detail = document.createElement("span");
-        detail.textContent = signal.detail || `${signal.observedValue} / ${signal.referenceValue}`;
+        detail.textContent = reportText(signal.detail) || `${signal.observedValue} / ${signal.referenceValue}`;
         copy.append(key, detail);
         row.append(dot, copy);
         signalSection.appendChild(row);
