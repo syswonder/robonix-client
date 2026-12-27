@@ -344,6 +344,9 @@ test('executor updates keep panel and tree positions stable', async ({page}) => 
 async function ownershipFixture(page) {
   await prepare(page);
   await page.evaluate(() => {
+    // A hostless 2 s poll clears executorPlans. Query the mocked endpoint instead
+    // so a slow browser retains the fixture just like a transient failed poll.
+    $("robotHost").value = "robot.invalid";
     const plan = id => ({planId:id,round:1,nodes:[{index:0,opId:id,description:id,call:{callId:`call-${id}`,name:id,args:{}}}]});
     state.messages=[{id:'fixture-message',role:'user',text:'Task ownership experiment'}];
     state.taskState={taskId:'A',goal:'Task A',status:'done',tasks:[
