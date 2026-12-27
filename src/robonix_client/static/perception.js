@@ -814,7 +814,6 @@ function perceptionThemeColor(color, light = perceptionIsLightTheme()) {
 /// Rolling responsive line chart, one line per colour.
 function perceptionSparkline(fallbackWidth, height, colors, stage = null) {
   const canvas = gatewayEl("canvas", "sparkline");
-  canvas.style.width = "100%";
   canvas.style.height = height + "px";
   const lines = colors.map((color) => ({ color, values: [] }));
   const draw = () => {
