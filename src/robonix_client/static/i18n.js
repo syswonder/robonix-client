@@ -134,6 +134,7 @@
     "Hide": "隐藏",
     "Show": "显示",
     "Copy": "复制",
+    "Copy failed": "复制失败",
     "Copied": "已复制",
     "Pretty": "格式化",
     "Compact": "紧凑",

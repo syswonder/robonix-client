@@ -506,6 +506,17 @@ test("Redesigned Fields matrix grouping, Generic JSON inspector, Snapshot pill &
   await page.getByRole("button", { name: "Compact" }).click();
   await expect(page.getByRole("button", { name: "Pretty" })).toBeVisible();
 
+  const actions = page.locator("#gatewayMain .generic-actions");
+  await actions.getByText("Pretty", { exact: true }).click();
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  const copy = actions.locator("button").last();
+  await copy.click();
+  const sample = JSON.parse(await page.evaluate(() => navigator.clipboard.readText()));
+  expect(sample.diagnostics.temp_c).toBe(41.2);
+  await page.evaluate(() => { window.copyText = () => Promise.reject(new Error("denied")); });
+  await copy.click();
+  await expect(copy).toHaveText("Copy failed");
+
   // 3. Perception: Snapshot camera floating bottom-center Capture pill
   if (page.viewportSize().width <= 1100) await page.getByRole("button", { name: "Views", exact: true }).click();
   await page.locator(".perception-row", { hasText: "High-Res Snapshot" }).click();

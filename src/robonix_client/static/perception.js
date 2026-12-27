@@ -2383,10 +2383,12 @@ function perceptionMountGeneric(entry, main, stage) {
   copyBtn.addEventListener("click", async () => {
     if (!lastSample) return;
     try {
-      await navigator.clipboard?.writeText(JSON.stringify(lastSample, null, 2));
+      await copyText(JSON.stringify(lastSample, null, 2));
       copyBtn.textContent = t("Copied");
-      setTimeout(() => { copyBtn.textContent = t("Copy"); }, 1400);
-    } catch (_) { /* clipboard unavailable */ }
+    } catch {
+      copyBtn.textContent = t("Copy failed");
+    }
+    setTimeout(() => { copyBtn.textContent = t("Copy"); }, 1400);
   });
 
   const state = perceptionStatePanel(frame);

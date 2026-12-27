@@ -4,7 +4,7 @@ import { addStatusLine, addTimeline, autoGrowInput, completeStopState, handlePil
 import { closeActiveRtdl, closeNodeDetail, closeRtdlHistory, currentExecutionContext, detailSelections, executionSummaries, openActiveRtdl, openRtdlHistory, pickRunningIndex, refreshActivePlans, renderActivePlans, renderExecutionDetail, renderGoalPanel, renderHistoryExecutionDetail, renderPlan, renderSavedPlans, selectTask, setSidebarView } from "./chat/rtdl.js";
 import { bindSessionDialog, clearHistory, closeSessionDialog, flushPersist, loadConversations, newSession, openConversation, persistCurrentConversation, rememberLastSession, renameConversation, renderHistory, renderSessionChip, restoreLastSession, restoreSessionListState, toggleSessionList } from "./chat/storage.js";
 import { bindAccountModal, closeAccountModal, openAccountModal, refreshAccountStatus, renderAccountUi, signOutAccount } from "./core/account.js";
-import { $, clear, maybe, setText, t } from "./core/dom.js";
+import { $, clear, copyText, maybe, setText, t } from "./core/dom.js";
 import { activatePage, resolveWorkspacePage, setWorkspaceMode, startControl, startPerception, stopControl, stopPerception, syncWorkspaceActiveEngine, syncWorkspaceModeUi } from "./core/router.js";
 import { bindSettings, buildAtlasEndpoint, collectSettings, loadStoredSettings, parseAtlasEndpoint, persistSettings, refreshSystem, renderSystem, saveSettings, syncConnectionSettings } from "./core/settings.js";
 import { bindUpdateControls, renderUpdateCard } from "./core/update.js";
@@ -19,6 +19,7 @@ state.history = loadConversations();
 Object.assign(globalThis, {
   $,
   clear,
+  copyText,
   t,
   state,
   getSessionId,

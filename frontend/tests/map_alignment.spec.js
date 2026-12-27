@@ -198,6 +198,12 @@ test("scene objects use their declared frame and unknown regions are not misalig
   expect(objects).toHaveLength(1);
   expect(objects[0].position).toEqual([1, 3, -2]);
   expect(objects[0].yaw).toBeCloseTo(Math.PI / 2);
+  const toggle = page.locator(".map3d-layer", { hasText: "Scene objects and regions" }).locator("input");
+  if (!await toggle.isVisible()) await page.getByRole("button", { name: "Layers", exact: true }).click();
+  await toggle.uncheck();
+  await expect.poll(() => page.evaluate(() => gatewayPerception.stage.scene3d.layers.scene.visible)).toBe(false);
+  await toggle.check();
+  await expect.poll(() => page.evaluate(() => gatewayPerception.stage.scene3d.layers.scene.visible)).toBe(true);
 });
 
 
