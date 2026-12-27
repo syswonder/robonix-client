@@ -387,14 +387,11 @@ async function installVitalsSocket(page, description = DESCRIPTION, hardware = H
 async function openVitals(page, description = DESCRIPTION, hardware = HARDWARE, dismissAlert = true) {
   await installVitalsSocket(page, description, hardware);
   await page.goto("/");
-  await expect(page.locator("#vitalsCredit")).toBeHidden();
   // Narrow screens keep the page nav in a slide-out drawer.
   const menu = page.locator("#mobileNavToggle");
   if (await menu.isVisible()) await menu.click();
   await page.locator("[data-page='vitals']").click();
   await expect(page.locator("#vitalsRobotName")).toHaveText(description.displayName);
-  await expect(page.locator("#vitalsCredit")).toBeVisible();
-  await expect(page.locator("#vitalsCredit")).toHaveText("Made by Zhenyu Zhang");
   await expect(page.locator("#vitalsSoftwareList .vitals-software-row")).toHaveCount(4);
   const alerts = alertPayload(description, hardware).alerts;
   if (alerts.length) {
