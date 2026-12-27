@@ -91,6 +91,31 @@ or, if none is saved, its default.
 Studio, Perception and Control read from the Client Gateway on the same robot.
 Client connects to `http://ROBOT_IP:7870` unless another address is configured.
 
+## Updating the client
+
+Open **Settings → Connection → Version & Updates** to check for changes.
+The browser checks on startup at most once every six hours for the same
+checkout and revision. A manual check always queries the remote.
+
+For a source install, run these commands from the checkout with the client
+environment activated.
+
+```bash
+robonix-client update --check
+robonix-client update
+```
+
+Each command checks the upstream. The second command fast-forwards a clean
+`main` branch to the commit it just checked from the official repository.
+The local Web UI applies the commit shown in its preview. If the checkout
+or the fetched target changes, check again. Other branches and forks
+without the official remote require a manual update. Package installs
+check GitHub Releases and show an upgrade command.
+
+Follow any dependency and restart instructions before using the updated
+client. The updater does not restart the service or install dependencies.
+For UI-only changes, refresh the page.
+
 ## Gateway views and Panel routes
 
 Studio can manage a shared, in-memory Link directory on Gateway. Changes appear

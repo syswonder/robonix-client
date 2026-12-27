@@ -18,7 +18,9 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from . import __version__
 from . import audio_api, audio_server_control
+from .update_api import router as update_router
 from .api_common import (
     ClientSettingsRequest,
     payload_expected_turn_id,
@@ -152,7 +154,7 @@ async def lifespan(app):
                 await stop_client_audio()
 
 
-app = FastAPI(title="Robonix Client", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="Robonix Client", version=__version__, lifespan=lifespan)
 
 
 def _effective_robot_host(saved: dict[str, Any]) -> str:
@@ -283,6 +285,7 @@ app.include_router(panel_router)
 app.include_router(interface_config_router)
 app.include_router(studio_router)
 app.include_router(audio_api.router)
+app.include_router(update_router)
 _reverse_audio: AudioReverseBridge | None = None
 
 SETTINGS_PATH = Path(

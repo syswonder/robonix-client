@@ -2,11 +2,70 @@ from __future__ import annotations
 
 import argparse
 import os
+import sys
 
 import uvicorn
 
 
+def _run_update_cli(argv: list[str]) -> int:
+    from .update_api import apply_git_update, check_update_status
+
+    parser = argparse.ArgumentParser(prog="robonix-client update")
+    parser.add_argument("--check", action="store_true", help="Only check for updates without pulling")
+    args = parser.parse_args(argv)
+
+    status = check_update_status(check_remote=True, is_local=True)
+    head = f"v{status['version']}" + (f" ({status['commit']})" if status["commit"] else "")
+    print(f"Current: {head} [{status['mode']}]")
+    if status["status"] == "error":
+        print(f"Check failed: {status['error']}", file=sys.stderr)
+        return 1
+    if status["status"] == "up_to_date":
+        print("Already up to date.")
+        return 0
+    if status["status"] == "package":
+        print(f"Upgrade via: {status['updateCommand']}")
+        return 0
+    if status["updates"]:
+        print(f"{status['behindCount']} new commit(s) available on {status['upstream']}:")
+        for item in status["updates"]:
+            print(f"  {item['sha']} {item['subject']} ({item['date']})")
+    elif status.get("latestRelease"):
+        print(f"Latest release: {status['latestRelease']} ({status['releaseUrl']})")
+
+    if status.get("depsChanged"):
+        print("This update requires reinstalling dependencies and restarting the client.")
+    elif status.get("restartRequired"):
+        print("This update requires restarting the client.")
+    if args.check:
+        if not status["canApply"]:
+            print(f"Manual update ({status['status']}): {status['updateCommand']}")
+        return 0
+    if not status["canApply"]:
+        print(f"Cannot auto-update ({status['status']}). Command: {status['updateCommand']}", file=sys.stderr)
+        return 1
+
+    try:
+        result = apply_git_update(expected_head=status["currentSha"], target_sha=status["targetSha"])
+    except Exception as exc:
+        print(f"Update failed: {exc}", file=sys.stderr)
+        return 1
+    if not result["updated"]:
+        print("Already up to date.")
+        return 0
+    print(f"Updated {result['before']} -> {result['after']} ({result['changedCount']} file(s) changed).")
+    if result["depsChanged"]:
+        print(f"Dependencies changed. In the client checkout run: {result['commandHint']}")
+    if result["restartRequired"]:
+        print("Backend files changed. Restart robonix-client to apply.")
+    elif result["frontendChanged"]:
+        print("Static assets updated. Refresh the browser to apply.")
+    return 0
+
+
 def main() -> int:
+    if len(sys.argv) > 1 and sys.argv[1] == "update":
+        return _run_update_cli(sys.argv[2:])
     parser = argparse.ArgumentParser(prog="robonix-client")
     parser.add_argument("--host", default="127.0.0.1", help="WebUI bind host")
     parser.add_argument("--port", type=int, default=7860, help="WebUI bind port")

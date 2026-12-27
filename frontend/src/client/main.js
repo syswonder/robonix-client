@@ -6,6 +6,7 @@ import { bindSessionDialog, clearHistory, closeSessionDialog, flushPersist, load
 import { $, clear, maybe, setText, t } from "./core/dom.js";
 import { activatePage, resolveWorkspacePage, setWorkspaceMode, startControl, startPerception, stopControl, stopPerception, syncWorkspaceActiveEngine, syncWorkspaceModeUi } from "./core/router.js";
 import { bindSettings, buildAtlasEndpoint, collectSettings, loadStoredSettings, parseAtlasEndpoint, persistSettings, refreshSystem, renderSystem, saveSettings, syncConnectionSettings } from "./core/settings.js";
+import { bindUpdateControls, renderUpdateCard } from "./core/update.js";
 import { DEFAULT_ATLAS_PORT, getSessionId, launchEndpointOverrides, registerRenderers, state } from "./core/state.js";
 import { bindStudioControls, renderStudioTabs, syncStudioFrameLang } from "./studio/studio.js";
 
@@ -137,6 +138,7 @@ async function init() {
   restoreSessionListState();
   refreshVoiceprintUsers();
   bindStudioControls();
+  bindUpdateControls();
   renderHistory();
   renderMessages();
   renderTimeline();
@@ -519,6 +521,7 @@ function handleI18nChange() {
   setText("audioLevelState", t(state.audio.vuState));
   if (state.lastSystemData) renderSystem(state.lastSystemData);
   setBusy(state.busy);
+  renderUpdateCard();
   renderStudioTabs();
   syncStudioFrameLang();
   rerenderAudioRouteForLanguage();
