@@ -19,7 +19,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__
-from . import audio_api, audio_server_control
+from . import account_api, audio_api, audio_server_control
 from .update_api import router as update_router
 from .api_common import (
     ClientSettingsRequest,
@@ -284,6 +284,7 @@ app.include_router(gateway_router)
 app.include_router(panel_router)
 app.include_router(interface_config_router)
 app.include_router(studio_router)
+app.include_router(account_api.router)
 app.include_router(audio_api.router)
 app.include_router(update_router)
 _reverse_audio: AudioReverseBridge | None = None

@@ -44,6 +44,17 @@ export function flushRenders() {
 export const state = {
   workspaceMode: typeof loadWorkspaceMode === "function" ? loadWorkspaceMode() : "observe",
   settings: {},
+  account: {
+    checked: false,
+    keystoneEnabled: false,
+    signupEnabled: false,
+    authenticated: false,
+    passwordChangeRequired: false,
+    sessionToken: "",
+    expiresAtMs: 0,
+    user: null,
+    atlasEndpoint: "",
+  },
   sessionId: getSessionId(),
   sessionTitle: "",
   customTitle: false,

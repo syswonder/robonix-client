@@ -198,6 +198,9 @@ export async function syncConnectionSettings(fromSettings = false, persist = fal
 }
 
 export function collectSettings() {
+  const keystoneUserId = state.account?.keystoneEnabled && state.account?.user?.userId
+    ? state.account.user.userId
+    : "";
   return {
     gatewayUrl: state.settings.gatewayUrl || "",
     robotHost: normalizeRobotHost(maybe("robotHost")?.value || state.settings.robotHost || ""),
@@ -207,7 +210,8 @@ export function collectSettings() {
       maybe("atlasPort")?.value || state.settings.atlasPort || DEFAULT_ATLAS_PORT,
     ),
     liaisonEndpoint: maybe("liaisonEndpoint")?.value.trim() || state.settings.liaisonEndpoint || "",
-    userId: maybe("userId")?.value.trim() || state.settings.userId || "",
+    userId: keystoneUserId || maybe("userId")?.value.trim() || state.settings.userId || "",
+    authSessionToken: state.account?.sessionToken || "",
     sessionId: state.sessionId,
     recordSeconds: Number(maybe("recordSeconds")?.value || state.settings.recordSeconds || 30),
     language: maybe("language")?.value.trim() || state.settings.language || "",

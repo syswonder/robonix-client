@@ -39,6 +39,7 @@ class ClientSettings:
     atlas_endpoint: str = DEFAULT_ATLAS
     liaison_endpoint: str = ""
     user_id: str = ""
+    auth_session_token: str = ""
     session_id: str = ""
     record_seconds: int = 30
     language: str = ""
@@ -65,6 +66,7 @@ class ClientSettings:
             atlas_endpoint=normalize_grpc_target(atlas_endpoint or DEFAULT_ATLAS),
             liaison_endpoint=normalize_grpc_target(payload.get("liaisonEndpoint") or ""),
             user_id=(payload.get("userId") or "").strip(),
+            auth_session_token=(payload.get("authSessionToken") or "").strip(),
             session_id=(payload.get("sessionId") or "").strip(),
             record_seconds=max(0, int(payload.get("recordSeconds") or 30)),
             language=(payload.get("language") or "").strip(),

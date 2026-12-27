@@ -148,7 +148,7 @@ async def get_handsfree_status(settings: transport.ClientSettings) -> dict[str, 
         response = await transport._unary_unary(
             endpoint,
             "/robonix.contracts.RobonixSystemLiaisonHandsfreeStatus/GetHandsfreeStatus",
-            liaison_pb2.GetHandsfreeStatus_Request(),
+            liaison_pb2.GetHandsfreeStatus_Request(session_token=settings.auth_session_token),
             liaison_pb2.GetHandsfreeStatus_Response,
         )
         return {
@@ -173,6 +173,7 @@ async def set_handsfree_enabled(settings: transport.ClientSettings, enabled: boo
                 enabled=enabled,
                 mic_provider_id=settings.mic_node_id,
                 speaker_provider_id=settings.speaker_node_id,
+                session_token=settings.auth_session_token,
             ),
             liaison_pb2.SetHandsfree_Response,
         )
@@ -194,7 +195,9 @@ async def watch_handsfree_events(settings: transport.ClientSettings) -> AsyncIte
                 request_serializer=liaison_pb2.WatchHandsfreeEvents_Request.SerializeToString,
                 response_deserializer=lambda raw: raw,
             )
-            async for raw in call(liaison_pb2.WatchHandsfreeEvents_Request()):
+            async for raw in call(
+                liaison_pb2.WatchHandsfreeEvents_Request(session_token=settings.auth_session_token)
+            ):
                 yield {
                     "type": "voice_event",
                     "event": voice_event_to_dict(decode_handsfree_event(raw)),

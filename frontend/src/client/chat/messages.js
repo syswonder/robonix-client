@@ -2,6 +2,7 @@ import { handleVoiceEvent, promptBridgeTakeover, stopActiveVoiceSession, syncVoi
 import { handlePilotMeta, openModelSwitcher, quickTurnOffThinkingAndRetry } from "./agent_controls.js";
 import { capabilityLabel, openRtdlHistory, planCalls, refreshActivePlans, renderPlan, snapshotHasActiveTasks, taskIsActive } from "./rtdl.js";
 import { attachmentStore, persistCurrentConversation, schedulePersist, storedBlobKeys } from "./storage.js";
+import { requireAccountReady } from "../core/account.js";
 import { $, clear, copyText, maybe, robonixMarkSvg, setButtonLabel, setTextAll, t } from "../core/dom.js";
 import { markdownNodes as renderMarkdownNodes, appendInline } from "./markdown.js";
 import { interactionSettings, wsUrl } from "../core/settings.js";
@@ -334,6 +335,7 @@ function formatClockTime(ts) {
 }
 
 export async function sendTask() {
+  if (!requireAccountReady()) return;
   const text = $("taskInput").value.trim();
   const attachments = state.attachments.slice();
   if (!text && attachments.length === 0) return;

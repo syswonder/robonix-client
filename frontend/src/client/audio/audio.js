@@ -1,6 +1,7 @@
 import { addErrorMessage, addMessage, addStatusLine, addTimeline, beginStream, beginTurnProgress, endStream, handlePilotEvent, hasActiveTurn, settleTurnAfterStream, wireStream } from "../chat/messages.js";
 import { snapshotHasActiveTasks } from "../chat/rtdl.js";
 import { openSessionDialog } from "../chat/storage.js";
+import { requireAccountReady } from "../core/account.js";
 import { $, clear, escapeHtml, maybe, routeOption, sanitizeId, setButtonLabel, setText, t } from "../core/dom.js";
 import { audioServerWsUrl, collectSettings, interactionSettings, persistSettings, saveSettings, wsUrl } from "../core/settings.js";
 import { AUDIO_LOG_MAX_CHARS, AUDIO_LOG_MAX_LINES, state } from "../core/state.js";
@@ -279,6 +280,7 @@ export function finishVoiceCapture() {
 }
 
 export function startVoice() {
+  if (!requireAccountReady()) return;
   if (state.voiceActive) {
     addStatusLine(t("Voice recording is already active."), "activity", "Voice recording is already active.");
     return;

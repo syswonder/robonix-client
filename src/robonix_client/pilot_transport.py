@@ -136,6 +136,7 @@ def build_text_task(
         audio_data=b"",
         context_json=json.dumps(context, ensure_ascii=False),
         timestamp_ms=transport._now_ms(),
+        auth_session_token=settings.auth_session_token,
     )
 
 
@@ -156,6 +157,7 @@ def build_abort_task(settings: transport.ClientSettings) -> Any:
         audio_data=b"",
         context_json=json.dumps(context, ensure_ascii=False),
         timestamp_ms=transport._now_ms(),
+        auth_session_token=settings.auth_session_token,
     )
 
 
@@ -175,6 +177,7 @@ def build_session_end_task(settings: transport.ClientSettings) -> Any:
         audio_data=b"",
         context_json=json.dumps(context, ensure_ascii=False),
         timestamp_ms=transport._now_ms(),
+        auth_session_token=settings.auth_session_token,
     )
 
 
@@ -262,6 +265,7 @@ def build_pilot_control_task(
         audio_data=b"",
         context_json=json.dumps(context, ensure_ascii=False),
         timestamp_ms=transport._now_ms(),
+        auth_session_token=settings.auth_session_token,
     )
 
 
@@ -399,6 +403,7 @@ async def start_voice_session(
             tts_node_id=settings.tts_node_id,
             speaker_node_id=settings.speaker_node_id,
             context_json=json.dumps(context, ensure_ascii=False),
+            session_token=settings.auth_session_token,
         )
         async with transport.stream_channel(endpoint) as channel:
             call = channel.unary_stream(

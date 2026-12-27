@@ -368,6 +368,13 @@
               </header>
 
               <div class="chat-body">
+                <div class="account-gate-banner" id="accountGateBanner" hidden>
+                  <div class="account-gate-copy">
+                    <strong data-i18n="Sign in required">Sign in required</strong>
+                    <p id="accountGateText" data-i18n="Keystone is enabled on this robot. Sign in to view your conversations and send commands.">Keystone is enabled on this robot. Sign in to view your conversations and send commands.</p>
+                  </div>
+                  <button class="session-dialog-button primary" id="accountGateSignInBtn" type="button" data-i18n="Sign in">Sign in</button>
+                </div>
                 <div class="messages" id="messages"></div>
               </div>
 
@@ -1698,13 +1705,87 @@
       </section>
     </div>
 
+  <div class="modal-backdrop session-dialog-backdrop" id="accountModal" role="dialog" aria-modal="true"
+    aria-labelledby="accountModalTitle" hidden>
+      <section class="session-dialog account-dialog">
+        <header class="session-dialog-header">
+          <div>
+            <span class="session-dialog-kicker" data-i18n="Keystone Account">Keystone Account</span>
+            <h2 id="accountModalTitle" data-i18n="Sign in">Sign in</h2>
+            <p class="account-modal-subtitle" id="accountModalSubtitle"></p>
+          </div>
+          <button class="icon-button modal-close" id="accountModalClose" type="button" aria-label="Close"
+            data-i18n-aria-label="Close">×</button>
+        </header>
+
+        <div class="account-modal-tabs" id="accountModalTabs" hidden>
+          <button class="account-tab active" id="accountTabLogin" type="button" data-i18n="Sign in">Sign in</button>
+          <button class="account-tab" id="accountTabRegister" type="button" data-i18n="Create account">Create account</button>
+        </div>
+
+        <p class="account-modal-error" id="accountModalError" role="alert" hidden></p>
+
+        <form class="session-dialog-form" id="accountLoginForm">
+          <label class="session-dialog-label" for="accountLoginUsername" data-i18n="Username">Username</label>
+          <input class="session-dialog-input" id="accountLoginUsername" type="text" autocomplete="username" required />
+          <label class="session-dialog-label" for="accountLoginPassword" data-i18n="Password">Password</label>
+          <input class="session-dialog-input" id="accountLoginPassword" type="password" autocomplete="current-password" required />
+          <div class="session-dialog-actions">
+            <button class="session-dialog-button primary" id="accountLoginSubmit" type="submit" data-i18n="Sign in">Sign in</button>
+          </div>
+        </form>
+
+        <form class="session-dialog-form" id="accountRegisterForm" hidden>
+          <label class="session-dialog-label" for="accountRegisterUsername" data-i18n="Username">Username</label>
+          <input class="session-dialog-input" id="accountRegisterUsername" type="text" autocomplete="username" required />
+          <label class="session-dialog-label" for="accountRegisterDisplayName" data-i18n="Display name">Display name</label>
+          <input class="session-dialog-input" id="accountRegisterDisplayName" type="text" autocomplete="name" />
+          <label class="session-dialog-label" for="accountRegisterEmail" data-i18n="Email (optional)">Email (optional)</label>
+          <input class="session-dialog-input" id="accountRegisterEmail" type="email" autocomplete="email" />
+          <label class="session-dialog-label" for="accountRegisterPassword" data-i18n="Password (min 8 characters)">Password (min 8 characters)</label>
+          <input class="session-dialog-input" id="accountRegisterPassword" type="password" autocomplete="new-password" minlength="8" required />
+          <div class="session-dialog-actions">
+            <button class="session-dialog-button primary" id="accountRegisterSubmit" type="submit" data-i18n="Create account">Create account</button>
+          </div>
+        </form>
+
+        <form class="session-dialog-form" id="accountPasswordForm" hidden>
+          <div id="accountCurrentPasswordRow">
+            <label class="session-dialog-label" for="accountCurrentPassword" data-i18n="Current password">Current password</label>
+            <input class="session-dialog-input" id="accountCurrentPassword" type="password" autocomplete="current-password" />
+          </div>
+          <label class="session-dialog-label" for="accountNewPassword" data-i18n="New password">New password</label>
+          <input class="session-dialog-input" id="accountNewPassword" type="password" autocomplete="new-password" minlength="8" required />
+          <label class="session-dialog-label" for="accountConfirmPassword" data-i18n="Confirm new password">Confirm new password</label>
+          <input class="session-dialog-input" id="accountConfirmPassword" type="password" autocomplete="new-password" minlength="8" required />
+          <div class="session-dialog-actions">
+            <button class="session-dialog-button secondary" id="accountPasswordCancelBtn" type="button" data-i18n="Cancel">Cancel</button>
+            <button class="session-dialog-button primary" id="accountPasswordSubmit" type="submit" data-i18n="Update password">Update password</button>
+          </div>
+        </form>
+
+        <div class="account-profile-view" id="accountProfileView" hidden>
+          <dl class="account-profile-grid">
+            <div><dt data-i18n="Username">Username</dt><dd id="accountProfileUsername">-</dd></div>
+            <div><dt data-i18n="Roles">Roles</dt><dd id="accountProfileRoles">-</dd></div>
+            <div><dt data-i18n="Email">Email</dt><dd id="accountProfileEmail">-</dd></div>
+            <div><dt data-i18n="User ID">User ID</dt><dd class="mono" id="accountProfileUserId">-</dd></div>
+          </dl>
+          <div class="session-dialog-actions">
+            <button class="session-dialog-button secondary" id="accountOpenPasswordBtn" type="button" data-i18n="Change password">Change password</button>
+            <button class="session-dialog-button primary" id="accountSignOutBtn" type="button" data-i18n="Sign out">Sign out</button>
+          </div>
+        </div>
+      </section>
+    </div>
+
   <script src="/static/theme.js?v=20261227a"></script>
-  <script src="/static/i18n.js?v=20261227b"></script>
+  <script src="/static/i18n.js?v=20261227c"></script>
   <script src="/static/catalog_selection.js?v=20261227a"></script>
   <script src="/static/gateway.js?v=20261227a"></script>
   <script src="/static/perception.js?v=20261227a"></script>
   <script src="/static/control.js?v=20261227a"></script>
-  <script src="/static/app.bundle.js?v=20261227b"></script>
+  <script src="/static/app.bundle.js?v=20261227c"></script>
     <script type="module" src="/static/vitals.bundle.js?v=20261227a"></script>
   </body>
 

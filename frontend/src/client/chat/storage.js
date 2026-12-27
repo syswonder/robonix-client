@@ -122,9 +122,41 @@ export function hasConversationContent(conversation = null) {
   return false;
 }
 
-export function loadConversations() {
+export function storageScopeForAccount(account = state.account) {
+  if (!account?.keystoneEnabled) return "";
+  if (!account.authenticated || !account.user?.userId) return null;
+  const atlas = encodeURIComponent(String(account.atlasEndpoint || "").trim());
+  const userId = encodeURIComponent(String(account.user.userId).trim());
+  return `u:${atlas}:${userId}`;
+}
+
+export function conversationStorageKeys(account = state.account) {
+  const scope = storageScopeForAccount(account);
+  if (scope === null) return null;
+  if (!scope) {
+    return {
+      scope: "",
+      indexKey: CONVERSATION_INDEX_KEY,
+      itemPrefix: CONVERSATION_KEY_PREFIX,
+      lastSessionKey: "robonix.lastSessionId",
+      useLegacy: true,
+    };
+  }
+  return {
+    scope,
+    indexKey: `${CONVERSATION_INDEX_KEY}.${scope}`,
+    itemPrefix: `${CONVERSATION_KEY_PREFIX}${scope}.`,
+    lastSessionKey: `robonix.lastSessionId.${scope}`,
+    useLegacy: false,
+  };
+}
+
+export function loadConversations(account = state.account) {
+  const keys = conversationStorageKeys(account);
+  if (!keys) return [];
+  if (!keys.useLegacy) return loadIndexedConversations(account);
   const legacy = localStorage.getItem(LEGACY_CONVERSATIONS_KEY);
-  if (legacy === null) return loadIndexedConversations();
+  if (legacy === null) return loadIndexedConversations(account);
   try {
     const raw = JSON.parse(legacy);
     if (Array.isArray(raw)) {
@@ -155,20 +187,24 @@ export function loadConversations() {
   }
 }
 
-export function readConversationIndex() {
+export function readConversationIndex(account = state.account) {
+  const keys = conversationStorageKeys(account);
+  if (!keys) return [];
   try {
-    const ids = JSON.parse(localStorage.getItem(CONVERSATION_INDEX_KEY) || "[]");
+    const ids = JSON.parse(localStorage.getItem(keys.indexKey) || "[]");
     return Array.isArray(ids) ? ids.filter((id) => typeof id === "string") : [];
   } catch (_) {
     return [];
   }
 }
 
-export function loadIndexedConversations() {
+export function loadIndexedConversations(account = state.account) {
+  const keys = conversationStorageKeys(account);
+  if (!keys) return [];
   const conversations = [];
-  readConversationIndex().forEach((id) => {
+  readConversationIndex(account).forEach((id) => {
     try {
-      const conversation = JSON.parse(localStorage.getItem(CONVERSATION_KEY_PREFIX + id) || "null");
+      const conversation = JSON.parse(localStorage.getItem(keys.itemPrefix + id) || "null");
       if (!conversation || typeof conversation !== "object") return;
       savedConversations.add(conversation);
       conversations.push(conversation);
@@ -312,7 +348,9 @@ export function resultForStorage(conversation, result, stripPayloads) {
 /// `outputRef`; fetch it once, keep it on the object, and redraw whichever
 /// pane is still showing that node.
 
-export function saveConversations() {
+export function saveConversations(account = state.account) {
+  const keys = conversationStorageKeys(account);
+  if (!keys) return;
   const trySet = (key, value) => {
     try {
       localStorage.setItem(key, value);
@@ -323,9 +361,9 @@ export function saveConversations() {
     }
   };
 
-  const previousIds = readConversationIndex();
+  const previousIds = readConversationIndex(account);
   const indexed = new Set(previousIds);
-  const legacyPresent = localStorage.getItem(LEGACY_CONVERSATIONS_KEY) !== null;
+  const legacyPresent = keys.useLegacy && localStorage.getItem(LEGACY_CONVERSATIONS_KEY) !== null;
   const pendingIds = new Set();
   const overwritten = new Map();
   const write = (conversations, { strip = false, all = false } = {}) => {
@@ -336,7 +374,7 @@ export function saveConversations() {
       : conversations;
     for (const conversation of ordered) {
       if (!all && savedConversations.has(conversation)) continue;
-      const key = CONVERSATION_KEY_PREFIX + conversation.id;
+      const key = keys.itemPrefix + conversation.id;
       const payload = JSON.stringify(conversationForStorage(conversation, strip));
       if (indexed.has(conversation.id) && !overwritten.has(key)) {
         overwritten.set(key, localStorage.getItem(key));
@@ -345,13 +383,13 @@ export function saveConversations() {
       if (!indexed.has(conversation.id)) pendingIds.add(conversation.id);
       savedConversations.add(conversation);
     }
-    return trySet(CONVERSATION_INDEX_KEY, JSON.stringify(conversations.map((c) => c.id)));
+    return trySet(keys.indexKey, JSON.stringify(conversations.map((c) => c.id)));
   };
   const forgetDropped = (keptIds) => {
     const kept = new Set(keptIds);
     for (const id of new Set([...previousIds, ...pendingIds])) {
       if (kept.has(id)) continue;
-      localStorage.removeItem(CONVERSATION_KEY_PREFIX + id);
+      localStorage.removeItem(keys.itemPrefix + id);
       if (indexed.has(id)) attachmentStore.deletePrefix(`${id}/`).catch(() => {});
     }
   };
@@ -378,11 +416,11 @@ export function saveConversations() {
     }
     if (legacyPresent || candidates.length <= 1 || indexed.has(candidates.at(-1).id)) break;
     const dropped = candidates.pop();
-    if (pendingIds.delete(dropped.id)) localStorage.removeItem(CONVERSATION_KEY_PREFIX + dropped.id);
+    if (pendingIds.delete(dropped.id)) localStorage.removeItem(keys.itemPrefix + dropped.id);
   }
   // Remove unindexed writes before restoring indexed records. Undo growth
   // before undoing shrinkage, so the original records still fit the quota.
-  pendingIds.forEach((id) => localStorage.removeItem(CONVERSATION_KEY_PREFIX + id));
+  pendingIds.forEach((id) => localStorage.removeItem(keys.itemPrefix + id));
   const changed = [...overwritten].filter(([key, original]) => localStorage.getItem(key) !== original);
   changed.sort(([a, oldA], [b, oldB]) =>
     ((localStorage.getItem(b)?.length || 0) - (oldB?.length || 0))
@@ -392,22 +430,24 @@ export function saveConversations() {
     else localStorage.setItem(key, original);
   }
   state.history.forEach(markConversationDirty);
-  // Replace the legacy key atomically, but never remove indexed recovery
-  // copies to make room. A reload must remain safe even between operations.
-  const fallback = state.history.slice(0, MAX_CONVERSATIONS);
-  while (fallback.length) {
-    const payload = JSON.stringify(fallback.map((item) => conversationForStorage(item, true)));
-    if (trySet(LEGACY_CONVERSATIONS_KEY, payload)) {
-      // The loader prefers the committed legacy copy, so cleanup is now safe.
-      localStorage.removeItem(CONVERSATION_INDEX_KEY);
-      const kept = new Set(fallback.map((item) => item.id));
-      previousIds.forEach((id) => {
-        localStorage.removeItem(CONVERSATION_KEY_PREFIX + id);
-        if (!kept.has(id)) attachmentStore.deletePrefix(`${id}/`).catch(() => {});
-      });
-      return;
+  if (keys.useLegacy) {
+    // Replace the legacy key atomically, but never remove indexed recovery
+    // copies to make room. A reload must remain safe even between operations.
+    const fallback = state.history.slice(0, MAX_CONVERSATIONS);
+    while (fallback.length) {
+      const payload = JSON.stringify(fallback.map((item) => conversationForStorage(item, true)));
+      if (trySet(LEGACY_CONVERSATIONS_KEY, payload)) {
+        // The loader prefers the committed legacy copy, so cleanup is now safe.
+        localStorage.removeItem(keys.indexKey);
+        const kept = new Set(fallback.map((item) => item.id));
+        previousIds.forEach((id) => {
+          localStorage.removeItem(keys.itemPrefix + id);
+          if (!kept.has(id)) attachmentStore.deletePrefix(`${id}/`).catch(() => {});
+        });
+        return;
+      }
+      fallback.pop();
     }
-    fallback.pop();
   }
   // Never addStatusLine() here: it appends a message, which persists, which
   // lands back in this function.
@@ -417,16 +457,20 @@ export function saveConversations() {
 /// Record which conversation is on screen so a reload can return to it.
 /// Without this every refresh landed in a brand-new empty session and the
 /// work looked lost, even though it was still in the sidebar.
-export function rememberLastSession(sessionId) {
-  if (sessionId) localStorage.setItem("robonix.lastSessionId", sessionId);
-  else localStorage.removeItem("robonix.lastSessionId");
+export function rememberLastSession(sessionId, account = state.account) {
+  const keys = conversationStorageKeys(account);
+  if (!keys) return;
+  if (sessionId) localStorage.setItem(keys.lastSessionKey, sessionId);
+  else localStorage.removeItem(keys.lastSessionKey);
 }
 
 /// Reopen the conversation that was last on screen. Only restores one whose
 /// transcript actually survived, so a stale id cannot strand the user in an
 /// empty session that no longer exists.
-export function restoreLastSession(sessionId = "") {
-  const lastId = sessionId || localStorage.getItem("robonix.lastSessionId") || "";
+export function restoreLastSession(sessionId = "", account = state.account) {
+  const keys = conversationStorageKeys(account);
+  if (!keys) return false;
+  const lastId = sessionId || localStorage.getItem(keys.lastSessionKey) || "";
   if (!lastId) return false;
   const conversation = state.history.find((item) => item.id === lastId);
   if (!conversation) return false;
@@ -917,9 +961,12 @@ export function clearHistory() {
 
 export function performClearHistory() {
   cancelPendingPersist();
+  const keys = conversationStorageKeys();
   state.history = [];
   saveConversations();
-  attachmentStore.clear().catch(() => {});
+  if (keys?.useLegacy) {
+    attachmentStore.clear().catch(() => {});
+  }
   notifySessionEnd();
   state.sessionId = getSessionId();
   rememberLastSession(state.sessionId);
@@ -986,6 +1033,39 @@ export function openConversation(sessionId) {
   if (state.activePage !== "chat") {
     activatePage("chat");
   }
+}
+
+export function reloadScopedConversations(preferredSessionId = "") {
+  cancelPendingPersist();
+  state.history = loadConversations();
+  state.sessionId = getSessionId();
+  state.sessionTitle = "";
+  state.customTitle = false;
+  state.attachments = [];
+  state.messages = [];
+  state.timeline = [];
+  state.plan = null;
+  state.planRecords = [];
+  state.batches = [];
+  state.nodeStates = {};
+  state.taskState = null;
+  state.taskStateStale = false;
+  state.selectedTaskId = "";
+  state.activeAgentId = null;
+  clearTurnState();
+  if (preferredSessionId) {
+    state.sessionId = preferredSessionId;
+    restoreLastSession(preferredSessionId);
+  } else {
+    restoreLastSession();
+  }
+  rememberLastSession(state.sessionId);
+  renderSessionChip();
+  renderHistory();
+  renderMessages();
+  renderTimeline();
+  renderPlan();
+  window.dispatchEvent(new CustomEvent("robonix:session-change"));
 }
 
 export function firstUserMessage() {

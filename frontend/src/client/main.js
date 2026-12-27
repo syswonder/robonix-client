@@ -3,6 +3,7 @@ import { bindAgentControls, refreshPilotRuntime, registerAgentControlCallbacks, 
 import { addStatusLine, addTimeline, autoGrowInput, completeStopState, handlePilotEvent, renderMessages, renderTimeline, sendTask, setBusy, stopCurrentTask, updatePlanRecordResult, upsertPlanRecord } from "./chat/messages.js";
 import { closeActiveRtdl, closeNodeDetail, closeRtdlHistory, currentExecutionContext, detailSelections, executionSummaries, openActiveRtdl, openRtdlHistory, pickRunningIndex, refreshActivePlans, renderActivePlans, renderExecutionDetail, renderGoalPanel, renderHistoryExecutionDetail, renderPlan, renderSavedPlans, selectTask, setSidebarView } from "./chat/rtdl.js";
 import { bindSessionDialog, clearHistory, closeSessionDialog, flushPersist, loadConversations, newSession, openConversation, persistCurrentConversation, rememberLastSession, renameConversation, renderHistory, renderSessionChip, restoreLastSession, restoreSessionListState, toggleSessionList } from "./chat/storage.js";
+import { bindAccountModal, closeAccountModal, openAccountModal, refreshAccountStatus, renderAccountUi, signOutAccount } from "./core/account.js";
 import { $, clear, maybe, setText, t } from "./core/dom.js";
 import { activatePage, resolveWorkspacePage, setWorkspaceMode, startControl, startPerception, stopControl, stopPerception, syncWorkspaceActiveEngine, syncWorkspaceModeUi } from "./core/router.js";
 import { bindSettings, buildAtlasEndpoint, collectSettings, loadStoredSettings, parseAtlasEndpoint, persistSettings, refreshSystem, renderSystem, saveSettings, syncConnectionSettings } from "./core/settings.js";
@@ -49,6 +50,10 @@ Object.assign(globalThis, {
   openConversation,
   newSession,
   clearHistory,
+  openAccountModal,
+  closeAccountModal,
+  refreshAccountStatus,
+  signOutAccount,
   openActiveRtdl,
   setBusy,
   completeStopState,
@@ -114,6 +119,7 @@ async function init() {
   rememberLastSession(state.sessionId);
   bindSettings();
   bindEvents();
+  bindAccountModal();
   registerAgentControlCallbacks({
     compactionNotice: (msg, isMinor) => {
       addStatusLine(msg, "activity", msg);
@@ -129,10 +135,15 @@ async function init() {
   });
   bindAgentControls();
   window.addEventListener('robonix:settings', () => {
+    refreshAccountStatus({ openModalIfRequired: true });
     refreshPilotRuntime({ force: true });
     refreshSystem();
     refreshAudioRoute({ force: true });
     refreshVoiceprintUsers();
+  });
+  window.addEventListener('robonix:account-change', () => {
+    refreshPilotRuntime({ force: true });
+    refreshHandsfree();
   });
   window.addEventListener('robonix:session-change', (event) => { handleSessionChange(event?.detail?.sessionId ?? state.sessionId); });
   restoreSessionListState();
@@ -143,6 +154,7 @@ async function init() {
   renderMessages();
   renderTimeline();
   renderPlan();
+  await refreshAccountStatus({ openModalIfRequired: true, preferredSessionId: defaults.sessionId || "" });
   refreshSystem();
   refreshPilotRuntime({ force: true });
   refreshActivePlans();
@@ -472,6 +484,7 @@ function bindEvents() {
   window.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
     if (dialogEscape || maybe("callDetailModal")?.open) return;
+    if (!maybe("accountModal")?.hidden) return closeAccountModal();
     if (!maybe("sessionDialog")?.hidden) return closeSessionDialog();
     if (sessionListActions?.open) {
       sessionListActions.open = false;
@@ -501,6 +514,7 @@ function bindEvents() {
 /// from state.
 function handleI18nChange() {
   renderSessionChip();
+  renderAccountUi();
   renderMessages();
   renderTimeline();
   renderPlan();
