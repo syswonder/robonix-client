@@ -193,7 +193,7 @@ export async function refreshAccountStatus({ openModalIfRequired = false, prefer
   state.account.checked = true;
   state.account.atlasEndpoint = data.atlasEndpoint || atlas;
   state.account.keystoneEnabled = Boolean(data.keystoneEnabled);
-  state.account.signupEnabled = Boolean(data.signupEnabled);
+  state.account.signupEnabled = data.signupEnabled === null ? null : Boolean(data.signupEnabled);
   state.account.passwordChangeRequired = Boolean(data.passwordChangeRequired);
 
   if (!state.account.keystoneEnabled) {
@@ -246,7 +246,7 @@ function renderAccountModalMode() {
 
   setAccountError("");
 
-  const showTabs = (accountModalMode === "login" || accountModalMode === "register") && state.account.signupEnabled;
+  const showTabs = (accountModalMode === "login" || accountModalMode === "register") && state.account.signupEnabled !== false;
   if (tabsEl) tabsEl.hidden = !showTabs;
   if (tabLogin) tabLogin.classList.toggle("active", accountModalMode === "login");
   if (tabRegister) tabRegister.classList.toggle("active", accountModalMode === "register");
@@ -261,7 +261,11 @@ function renderAccountModalMode() {
     if (subEl) subEl.textContent = t("Authenticate with your Keystone account for {atlas}.", { atlas: state.account.atlasEndpoint || "this robot" });
   } else if (accountModalMode === "register") {
     if (titleEl) titleEl.textContent = t("Create account");
-    if (subEl) subEl.textContent = t("Public registration is enabled on this robot.");
+    if (subEl) {
+      subEl.textContent = state.account.signupEnabled === null
+        ? t("Registration status is unknown. The robot will check when you submit.")
+        : t("Public registration is enabled on this robot.");
+    }
   } else if (accountModalMode === "change-password") {
     if (titleEl) titleEl.textContent = t("Change password");
     if (subEl) {
@@ -401,7 +405,10 @@ async function handleRegisterSubmit(event) {
     });
     const data = await resp.json().catch(() => ({}));
     if (!resp.ok || !data.ok) {
-      setAccountError(data.error || t("Registration failed."));
+      const closed = data.code === "FAILED_PRECONDITION" && data.error === "public signup is disabled";
+      setAccountError(closed
+        ? t("Public registration is closed. Ask an administrator to create your account.")
+        : data.error || t("Registration failed."));
       return;
     }
     const atlas = data.atlasEndpoint || state.account.atlasEndpoint || settings.atlasEndpoint;

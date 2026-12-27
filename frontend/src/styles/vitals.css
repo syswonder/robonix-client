@@ -233,8 +233,8 @@
 }
 
 .vitals-live-dot {
-  background: var(--cyan);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--cyan) 12%, transparent);
+  background: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 12%, transparent);
 }
 
 .vitals-source.error::before,
@@ -486,7 +486,7 @@
   justify-items: end;
   gap: 1px;
   padding: 6px 9px;
-  border: 1px solid color-mix(in srgb, var(--cyan) 42%, var(--line));
+  border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--line));
   border-radius: 5px;
   background: var(--surface-hud);
   backdrop-filter: blur(8px);
@@ -889,7 +889,7 @@
 }
 
 .vitals-provider-card-code {
-  color: var(--cyan);
+  color: var(--accent);
   font-family: var(--mono);
   font-size: 10px;
 }
@@ -1103,6 +1103,48 @@
   gap: 10px;
 }
 
+.vitals-alert-toolbar,
+.vitals-alert-toolbar-actions,
+.vitals-warning-dialog > footer {
+  flex-wrap: wrap;
+}
+
+.vitals-warning-dialog button,
+.vitals-alert-panel button.secondary-button {
+  border: 1px solid var(--border-medium);
+  border-radius: 9px;
+  color: var(--text-body);
+  background: var(--surface-subtle-2);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.vitals-warning-dialog button {
+  min-height: 34px;
+  padding: 6px 12px;
+  font-size: 12px;
+}
+
+.vitals-warning-dialog button:hover,
+.vitals-alert-panel button.secondary-button:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+
+.vitals-warning-dialog .primary-button {
+  color: var(--on-accent);
+  background: var(--accent-solid);
+  border-color: transparent;
+}
+
+.vitals-warning-dialog .primary-button:hover {
+  background: var(--accent-solid-hover);
+}
+
+.vitals-alert-panel button.secondary-button:disabled {
+  color: var(--dim);
+  cursor: not-allowed;
+}
+
 .vitals-alert-clear-history {
   flex: 0 0 auto;
   min-height: 30px;
@@ -1213,7 +1255,7 @@
   display: block;
 }
 
-.vitals-alert-action:disabled {
+.vitals-alert-panel .vitals-alert-action:disabled {
   border-color: var(--line);
   background: var(--bg-2);
   color: var(--dim);
@@ -1230,7 +1272,8 @@
 
 .vitals-warning-dialog {
   width: min(480px, 100%);
-  overflow: hidden;
+  max-height: calc(100dvh - 40px);
+  overflow: auto;
   border: 1px solid color-mix(in srgb, var(--danger) 60%, transparent);
   border-radius: 7px;
   background: var(--panel);
@@ -1427,7 +1470,7 @@
   height: 30px;
   border-radius: 8px;
   background: var(--panel-3);
-  color: var(--cyan);
+  color: var(--accent);
 }
 
 .compute-metric-copy {

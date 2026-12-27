@@ -173,3 +173,18 @@ def test_settings_persistence_never_writes_auth_session_token(tmp_path, monkeypa
     )
     assert "authSessionToken" not in saved
     assert "secret_should_not_persist" not in (tmp_path / "settings.yaml").read_text(encoding="utf-8")
+
+
+def test_signup_config_distinguishes_private_from_explicitly_closed():
+    client = TestClient(app_module.app)
+    private = _FakeRpcError(grpc.StatusCode.UNAUTHENTICATED, "sign in first")
+    closed = keystone_pb2.GetSystemConfig_Response(signup_enabled=False)
+    with (
+        patch.object(account_api, "_has_keystone", AsyncMock(return_value=True)),
+        patch.object(account_api, "_keystone_unary", AsyncMock(side_effect=[private, closed])),
+    ):
+        for expected in (None, False):
+            result = client.post("/api/account/status", json={"settings": {}})
+            assert result.status_code == 200
+            assert result.json()["signupEnabled"] is expected
+            assert result.json()["authenticated"] is False

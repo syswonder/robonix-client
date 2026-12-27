@@ -373,8 +373,8 @@ class RobotViewport {
     this.container = container;
     this.onSelect = onSelect;
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x081115);
-    this.scene.fog = new THREE.Fog(0x081115, 5.5, 12);
+    this.scene.background = new THREE.Color(0x0c0d14);
+    this.scene.fog = new THREE.Fog(0x0c0d14, 5.5, 12);
     this.camera = new THREE.PerspectiveCamera(38, 1, 0.02, 100);
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
@@ -403,7 +403,7 @@ class RobotViewport {
     this.controls.maxPolarAngle = Math.PI * 0.49;
     this.controls.addEventListener("change", () => this.requestRender());
 
-    this.hemiLight = new THREE.HemisphereLight(0xd8e5e3, 0x172328, 2.2);
+    this.hemiLight = new THREE.HemisphereLight(0xe4e2f0, 0x232437, 2.2);
     this.scene.add(this.hemiLight);
     const keyLight = new THREE.DirectionalLight(0xffffff, 3.3);
     keyLight.position.set(3.5, 5.5, 4.5);
@@ -412,13 +412,13 @@ class RobotViewport {
     keyLight.shadow.camera.near = 0.1;
     keyLight.shadow.camera.far = 16;
     this.scene.add(keyLight);
-    this.rimLight = new THREE.DirectionalLight(0x67c7d0, 1.8);
+    this.rimLight = new THREE.DirectionalLight(0xb39aff, 1.8);
     this.rimLight.position.set(-4, 2.4, -3);
     this.scene.add(this.rimLight);
 
     this.floor = new THREE.Mesh(
       new THREE.PlaneGeometry(8, 8),
-      new THREE.MeshStandardMaterial({ color: 0x0b1518, roughness: 0.9, metalness: 0.05 }),
+      new THREE.MeshStandardMaterial({ color: 0x141521, roughness: 0.9, metalness: 0.05 }),
     );
     this.floor.rotation.x = -Math.PI / 2;
     this.floor.receiveShadow = true;
@@ -454,10 +454,10 @@ class RobotViewport {
 
   applyTheme() {
     const light = isLightTheme();
-    const bgHex = light ? 0xeef3f6 : 0x081115;
-    const floorHex = light ? 0xe3ecf0 : 0x0b1518;
-    const gridCenterHex = light ? 0x89aab4 : 0x31525a;
-    const gridCellHex = light ? 0xc6d8de : 0x183039;
+    const bgHex = light ? 0xf2f3fa : 0x0c0d14;
+    const floorHex = light ? 0xe9eaf5 : 0x141521;
+    const gridCenterHex = light ? 0xa7a2c6 : 0x494265;
+    const gridCellHex = light ? 0xd5d6e9 : 0x292a40;
     const gridOpacity = light ? 0.56 : 0.36;
 
     this.scene.background = new THREE.Color(bgHex);
@@ -466,12 +466,12 @@ class RobotViewport {
       this.floor.material.color.setHex(floorHex);
     }
     if (this.hemiLight) {
-      this.hemiLight.color.setHex(light ? 0xffffff : 0xd8e5e3);
-      this.hemiLight.groundColor.setHex(light ? 0x9eb4be : 0x172328);
+      this.hemiLight.color.setHex(light ? 0xffffff : 0xe4e2f0);
+      this.hemiLight.groundColor.setHex(light ? 0xafaeca : 0x232437);
       this.hemiLight.intensity = light ? 2.1 : 2.2;
     }
     if (this.rimLight) {
-      this.rimLight.color.setHex(light ? 0x3898a8 : 0x67c7d0);
+      this.rimLight.color.setHex(light ? 0x8667cd : 0xb39aff);
       this.rimLight.intensity = light ? 1.35 : 1.8;
     }
     if (this.grid) {
@@ -885,7 +885,7 @@ class RobotViewport {
     const silver = createMaterial(0xb8c3c5, 0.62, 0.3);
     const graphite = createMaterial(0x263238, 0.42, 0.44);
     const dark = createMaterial(0x121a1e, 0.25, 0.58);
-    const accent = createMaterial(0x3a98a3, 0.34, 0.38);
+    const accent = createMaterial(0x8667cd, 0.34, 0.38);
 
     const chassis = this.makeMesh(
       new THREE.CylinderGeometry(Math.max(width, length) * 0.46, Math.max(width, length) * 0.5, height * 0.23, 48),
@@ -916,7 +916,7 @@ class RobotViewport {
 
     const battery = this.makeMesh(
       new THREE.BoxGeometry(width * 0.42, height * 0.07, length * 0.3),
-      createMaterial(0x487f54, 0.18, 0.55),
+      createMaterial(0x686386, 0.18, 0.55),
       batteryId,
     );
     battery.position.set(0, height * 0.31, -length * 0.12);
@@ -977,7 +977,7 @@ class RobotViewport {
     const gripperId = this.component(description, (component) => String(component.type || "").toLowerCase().includes("gripper"), armId);
     const silver = createMaterial(0xbcc7c8, 0.58, 0.32);
     const graphite = createMaterial(0x273238, 0.42, 0.43);
-    const accent = createMaterial(0x3e9da5, 0.32, 0.4);
+    const accent = createMaterial(0x8667cd, 0.32, 0.4);
     const arm = new THREE.Group();
     arm.position.set(-width * 0.3, height * 0.7, length * 0.01);
 
@@ -1027,7 +1027,7 @@ class RobotViewport {
     const components = (description.components || []).filter((component) => component.id !== "body");
     const silver = createMaterial(0xbcc7c8, 0.58, 0.32);
     const graphite = createMaterial(0x273238, 0.42, 0.43);
-    const accent = createMaterial(0x3e9da5, 0.32, 0.4);
+    const accent = createMaterial(0x8667cd, 0.32, 0.4);
     const baseId = components[0]?.id || "body";
     const base = this.makeMesh(new THREE.CylinderGeometry(width * 0.42, width * 0.48, height * 0.18, 40), graphite, baseId);
     base.position.y = height * 0.09;
@@ -1072,7 +1072,7 @@ class RobotViewport {
     const headId = this.component(description, (component) => String(component.type).includes("head") || String(component.type).includes("camera"));
     const shell = createMaterial(0xbcc7c8, 0.52, 0.34);
     const graphite = createMaterial(0x263238, 0.4, 0.46);
-    const accent = createMaterial(0x419ba4, 0.3, 0.4);
+    const accent = createMaterial(0x8667cd, 0.3, 0.4);
     const torso = this.makeMesh(new THREE.BoxGeometry(height * 0.28, height * 0.34, height * 0.16), shell, torsoId);
     torso.position.y = height * 0.58;
     body.add(torso);
@@ -1117,7 +1117,7 @@ class RobotViewport {
       const angle = (index / Math.max(components.length, 1)) * Math.PI * 2;
       const pod = this.makeMesh(
         new THREE.CylinderGeometry(width * 0.07, width * 0.07, height * 0.09, 20),
-        createMaterial(index % 2 ? 0x2b373c : 0x3e98a0, 0.35, 0.44),
+        createMaterial(index % 2 ? 0x2b373c : 0x8667cd, 0.35, 0.44),
         component.id,
       );
       pod.position.set(Math.cos(angle) * radius, height * (0.25 + (index % 3) * 0.17), Math.sin(angle) * radius);
@@ -1152,7 +1152,7 @@ class RobotViewport {
     });
     if (this.selectionHelper) {
       const selectedHealth = safeHealth(this.componentHealth.get(this.selectedComponentId));
-      const baseSelect = isLightTheme() ? 0x0e96a3 : 0x5fcdd8;
+      const baseSelect = isLightTheme() ? 0x7c3aed : 0xaa7bec;
       const color = selectedHealth === "unknown" || selectedHealth === "ok"
         ? new THREE.Color(baseSelect)
         : HEALTH_COLORS[selectedHealth];
@@ -1194,7 +1194,7 @@ class RobotViewport {
     const object = (this.componentObjects.get(this.selectedComponentId) || []).at(-1);
     if (!object) return;
     const health = safeHealth(this.componentHealth.get(this.selectedComponentId));
-    const baseSelect = isLightTheme() ? 0x0e96a3 : 0x5fcdd8;
+    const baseSelect = isLightTheme() ? 0x7c3aed : 0xaa7bec;
     const color = health === "unknown" || health === "ok" ? baseSelect : HEALTH_COLORS[health];
     const geometry = new THREE.BoxGeometry(1, 1, 1);
     const fill = new THREE.Mesh(

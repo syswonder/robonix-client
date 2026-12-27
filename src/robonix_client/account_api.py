@@ -154,7 +154,9 @@ async def account_status(req: AccountSettingsRequest):
             "user": None,
         }
 
-    signup_enabled = False
+    # Keystone may require a live session to read this flag even when
+    # anonymous registration is open. Only Register can then decide.
+    signup_enabled: bool | None = None
     try:
         cfg = await _keystone_unary(
             atlas,
@@ -165,7 +167,7 @@ async def account_status(req: AccountSettingsRequest):
         )
         signup_enabled = bool(cfg.signup_enabled)
     except Exception:
-        signup_enabled = False
+        pass
 
     if not settings.auth_session_token:
         return {

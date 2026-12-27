@@ -51,7 +51,7 @@ const METRICS = [
     kpiUnit: "compKpiCpuUnit",
     spanId: "compKpiCpuSpan",
     canvasId: "compChartCpu",
-    colorVar: "--amber",
+    colorVar: "--warning",
     icon: Thermometer,
   },
   {
@@ -65,7 +65,7 @@ const METRICS = [
     kpiUnit: "compKpiVoltUnit",
     spanId: "compKpiVoltSpan",
     canvasId: "compChartVolt",
-    colorVar: "--cyan",
+    colorVar: "--blue",
     icon: Zap,
   },
   {
@@ -79,7 +79,7 @@ const METRICS = [
     kpiUnit: "compKpiCurrUnit",
     spanId: "compKpiCurrSpan",
     canvasId: "compChartCurr",
-    colorVar: "--green",
+    colorVar: "--accent",
     icon: Activity,
   },
 ];
@@ -322,9 +322,9 @@ class ComputeNodePanel {
       const context = canvas.getContext("2d");
       const width = canvas.width / canvas.__dpr;
       const height = canvas.height / canvas.__dpr;
-      const color = cssVar(metric.colorVar) || "#5fcdd8";
-      const line = cssVar("--line-soft") || "#1b2a30";
-      const dim = cssVar("--dim") || "#65767c";
+      const color = cssVar(metric.colorVar) || "#aa7bec";
+      const line = cssVar("--line-soft") || "#292a40";
+      const dim = cssVar("--dim") || "#6b7280";
 
       context.clearRect(0, 0, width, height);
       const padT = 10;

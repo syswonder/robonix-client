@@ -245,6 +245,11 @@ test("Studio route preference switches between proxy and direct", async ({ page 
   await page.goto("/#studio");
   await expect(page.locator("#studioFrame")).toHaveAttribute("src", proxy);
   await page.locator("#studioRouteSettings summary").click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const form = page.locator("#studioRouteForm");
+  await expect(form).toHaveCSS("position", "fixed");
+  await expect(form.getByRole("button")).toBeInViewport();
+  await page.setViewportSize({ width: 1440, height: 900 });
   await expect(page.locator('#studioRouteMode option[value="auto"]')).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Direct URL", exact: true })).toHaveAttribute("href", direct);
   await expect(page.locator('#studioRouteForm input[type="url"]')).toHaveCount(0);

@@ -502,7 +502,10 @@ test("opens an interruptive warning and focuses its component", async ({ page })
   await expect(page.locator("#vitalsWarningTitle")).toHaveText("Battery");
   await expect(page.locator("#vitalsWarningSeverity")).toHaveText("ERROR");
   await expect(page.locator("#vitalsWarningDetail")).toContainText("controller offline");
-  await page.locator("#vitalsWarningInspect").click();
+  const inspect = page.locator("#vitalsWarningInspect");
+  await expect(inspect).toHaveCSS("border-radius", "9px");
+  await expect(inspect).toBeInViewport();
+  await inspect.click();
   await expect(page.locator("#vitalsWarningLayer")).toBeHidden();
   await expect(page.locator("#vitalsInspectorTitle")).toHaveText("Battery");
   await expect(page.locator("#vitalsStageSelection")).toHaveText("Battery");

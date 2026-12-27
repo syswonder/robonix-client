@@ -90,7 +90,7 @@
   --surface-header: color-mix(in srgb, var(--rail) 88%, transparent);
   --surface-stage: #05060a;
   --surface-stage-2: #080a0f;
-  --surface-vitals-stage: #081115;
+  --surface-vitals-stage: var(--surface-stage);
   --joystick-thumb-bg: radial-gradient(circle at 35% 30%, #373e57 0%, #1d2233 65%, #131622 100%);
   --joystick-thumb-shadow: 0 8px 20px rgba(0, 0, 0, 0.65), inset 0 1px 1px rgba(255, 255, 255, 0.22);
   --surface-hud: rgba(14, 16, 23, 0.78);
@@ -227,7 +227,7 @@
   --surface-header: rgba(244, 246, 250, 0.88);
   --surface-stage: #eef2f7;
   --surface-stage-2: #f1f5f9;
-  --surface-vitals-stage: #edf2f6;
+  --surface-vitals-stage: var(--surface-stage);
   --joystick-thumb-bg: radial-gradient(circle at 35% 30%, #ffffff 0%, #e2e8f0 68%, #cbd5e1 100%);
   --joystick-thumb-shadow: 0 6px 16px rgba(15, 23, 42, 0.18), inset 0 1px 1px rgba(255, 255, 255, 0.9);
   --surface-hud: rgba(255, 255, 255, 0.86);
@@ -2107,8 +2107,23 @@ h1 {
     display: none;
   }
 
-  .user-badge {
+  .user-badge:not(.keystone-enabled) {
     display: none;
+  }
+
+  /* Keep account actions reachable even when the operator name cannot fit. */
+  .user-badge.keystone-enabled {
+    min-width: 32px;
+    justify-content: center;
+  }
+
+  .user-badge.keystone-enabled .endpoint-val {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 
 

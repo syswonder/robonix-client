@@ -259,6 +259,8 @@
     "Keystone authentication required. Click to sign in.": "需要 Keystone 登录，点击登录。",
     "Authenticate with your Keystone account for {atlas}.": "使用 Keystone 账户登录 {atlas}。",
     "Create account": "注册账户",
+    "Registration status is unknown. The robot will check when you submit.": "暂时无法确认是否开放注册，提交时将由机器人检查。",
+    "Public registration is closed. Ask an administrator to create your account.": "公开注册已关闭，请联系管理员创建账户。",
     "Public registration is enabled on this robot.": "该机器人已开启公开注册。",
     "Change password": "修改密码",
     "Update password": "更新密码",
