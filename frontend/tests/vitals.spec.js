@@ -733,3 +733,53 @@ test("a healthy Atlas alone cannot turn incomplete telemetry green", async ({ pa
   await send({ type: "modules", data: { summary: { overall: "error" } } });
   await expect(overall).toHaveText("error");
 });
+
+test("Vitals switches language mid-warning and cancels or confirms local history removal", async ({ page }) => {
+  let clears = 0;
+  const incident = alertPayload(DESCRIPTION, ERROR_HARDWARE).alerts[0];
+  await page.route("**/api/vitals/alerts?*", route => route.fulfill({
+    json: { alerts: clears ? [] : [{ ...incident, status: "resolved", conditionActive: false }] },
+  }));
+  await page.route("**/api/vitals/alerts/history/clear", route => {
+    clears++;
+    return route.fulfill({ json: alertPayload(DESCRIPTION, ERROR_HARDWARE) });
+  });
+  await openVitals(page, DESCRIPTION, ERROR_HARDWARE, false);
+  for (const [lang, battery] of [["zh", "电池"], ["en", "Battery"], ["zh", "电池"]]) {
+    await page.evaluate(lang => window.RobonixI18N.setLang(lang), lang);
+    await expect(page.locator("#vitalsWarningTitle")).toHaveText(battery);
+    await expect(page.locator("#vitalsWarningDetail")).toContainText("controller offline");
+  }
+  await page.locator("#vitalsWarningDismissAll").click();
+  await expect(page.locator("#vitalsSoftwareList")).toContainText("运行中");
+  await page.locator("#vitalsAlertsOpen").click();
+  await page.locator("#vitalsAlertHistoryTab").click();
+  const clear = page.locator("#vitalsClearAlertHistory");
+  await clear.click();
+  const dialog = page.locator("#vitalsClearDialog");
+  await expect(dialog).toContainText("清空告警历史");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(clear).toBeVisible();
+  await clear.click();
+  await dialog.getByText("取消").click();
+  expect(clears).toBe(0);
+  await clear.click();
+  await dialog.locator(".destructive").click();
+  await expect.poll(() => clears).toBe(1);
+});
+
+test("compute telemetry fits a phone in both languages without hiding the close button", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const compute = { id: "body/compute_node", localId: "compute_node", label: "Compute Node", type: "computer", parentId: "body", providers: [] };
+  await openVitals(page, { ...DESCRIPTION, components: [...DESCRIPTION.components, compute] });
+  await page.locator(".vitals-component-row-action").click();
+  for (const lang of ["en", "zh"]) {
+    await page.evaluate(lang => window.RobonixI18N.setLang(lang), lang);
+    await expect(page.locator("#computeNodeTitle")).toHaveText(lang === "zh" ? "计算节点" : "Compute Node");
+    await expect(page.locator("#computeNodeModalClose")).toBeInViewport({ ratio: 1 });
+    expect(await page.locator("#computeNodeRoot").evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+  }
+  await page.locator("#computeNodeModalClose").click();
+  await expect(page.locator("#computeNodeModal")).toBeHidden();
+});

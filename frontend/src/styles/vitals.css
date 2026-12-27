@@ -771,7 +771,7 @@
   background: var(--panel);
   box-shadow: var(--shadow-popover);
   color: var(--text);
-  font-size: 11px;
+  font-size: 13px;
   line-height: 1.55;
 }
 
@@ -1262,22 +1262,54 @@
   cursor: not-allowed;
 }
 
+#vitalsClearDialog {
+  width: min(440px, 92vw);
+  margin: auto;
+  padding: 20px;
+  color: var(--text);
+}
+
+#vitalsClearDialog h3 {
+  margin: 0 0 10px;
+  font-size: 16px;
+}
+
+#vitalsClearDialog .session-dialog-actions {
+  margin-top: 20px;
+}
+
+#vitalsClearDialog::backdrop,
+.vitals-warning-layer {
+  background: var(--scrim-heavy);
+  backdrop-filter: blur(5px);
+}
+
+.vitals-alert-scrim {
+  backdrop-filter: blur(5px);
+}
+
 .vitals-warning-layer {
   z-index: 40;
   display: grid;
   place-items: center;
-  padding: 20px;
-  background: var(--scrim-heavy);
+  grid-template-columns: minmax(0, 1fr);
+  padding: 16px;
 }
 
 .vitals-warning-dialog {
+  --severity: var(--danger);
   width: min(480px, 100%);
   max-height: calc(100dvh - 40px);
   overflow: auto;
-  border: 1px solid color-mix(in srgb, var(--danger) 60%, transparent);
-  border-radius: 7px;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--line);
+  border-radius: 14px;
   background: var(--panel);
-  box-shadow: var(--shadow-modal), 0 0 0 1px color-mix(in srgb, var(--danger) 10%, transparent);
+  box-shadow: var(--shadow-modal);
+}
+
+.vitals-warning-dialog[data-severity="warn"] {
+  --severity: var(--warning);
 }
 
 .vitals-warning-dialog>header {
@@ -1286,8 +1318,8 @@
   align-items: center;
   gap: 12px;
   padding: 16px;
-  border-bottom: 1px solid color-mix(in srgb, var(--danger) 22%, transparent);
-  background: color-mix(in srgb, var(--danger) 10%, var(--panel));
+  border-bottom: 1px solid color-mix(in srgb, var(--severity) 22%, transparent);
+  background: color-mix(in srgb, var(--severity) 10%, var(--panel));
 }
 
 .vitals-warning-icon {
@@ -1296,13 +1328,13 @@
   display: grid;
   place-items: center;
   border-radius: 50%;
-  background: color-mix(in srgb, var(--danger) 14%, transparent);
-  color: var(--danger);
+  background: color-mix(in srgb, var(--severity) 14%, transparent);
+  color: var(--severity);
 }
 
 .vitals-warning-dialog header span:not(.vitals-warning-icon) {
-  color: var(--danger);
-  font-size: 9px;
+  color: var(--severity);
+  font-size: 11px;
   font-weight: 780;
 }
 
@@ -1323,6 +1355,7 @@
 
 .vitals-warning-meta {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   gap: 12px;
   padding: 0 16px 16px;
@@ -1332,11 +1365,12 @@
 
 .vitals-warning-dialog>footer {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
   padding: 12px 16px;
   border-top: 1px solid var(--line);
-  background: var(--bg-2);
+  background: var(--panel);
 }
 
 .full-panel {
@@ -1358,6 +1392,8 @@
 
 /* Opened as a modal from the compute-node row in the component list. */
 .compute-node-modal {
+  grid-template-columns: minmax(0, 1fr);
+  border-radius: 14px;
   width: min(92vw, 760px);
   max-height: 84vh;
   margin-top: 0;
@@ -1674,6 +1710,26 @@
 }
 
 @media (max-width: 680px) {
+  .compute-node-header {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .compute-node-title-line > div {
+    min-width: 0;
+  }
+
+  .compute-node-actions {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .compute-node-actions .vitals-refresh {
+    margin-left: auto;
+  }
+
+
   .vitals-overview {
     grid-template-columns: 1fr;
     align-items: start;

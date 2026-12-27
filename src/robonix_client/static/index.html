@@ -17,7 +17,7 @@
         } catch (_) {}
       })();
     </script>
-  <link rel="stylesheet" href="/static/styles.css?v=20261228c" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261228e" />
   </head>
 
   <body>
@@ -972,6 +972,17 @@
               </aside>
             </div>
 
+            <dialog id="vitalsClearDialog" class="session-dialog" aria-labelledby="vitalsClearTitle" aria-describedby="vitalsClearMessage">
+              <form method="dialog">
+                <h3 id="vitalsClearTitle" data-i18n="Clear alert history?">Clear alert history?</h3>
+                <p class="session-dialog-description" id="vitalsClearMessage"></p>
+                <footer class="session-dialog-actions">
+                  <button id="vitalsClearCancel" class="session-dialog-button" value="cancel" autofocus data-i18n="Cancel">Cancel</button>
+                  <button id="vitalsClearConfirm" class="session-dialog-button destructive" value="clear" data-i18n="Clear history">Clear history</button>
+                </footer>
+              </form>
+            </dialog>
+
             <div class="vitals-warning-layer" id="vitalsWarningLayer" hidden>
             <section class="vitals-warning-dialog" role="alertdialog" aria-modal="true"
               aria-labelledby="vitalsWarningTitle" aria-describedby="vitalsWarningDetail">
@@ -1780,13 +1791,13 @@
     </div>
 
   <script src="/static/theme.js?v=20261227a"></script>
-  <script src="/static/i18n.js?v=20261228d"></script>
+  <script src="/static/i18n.js?v=20261228e"></script>
   <script src="/static/catalog_selection.js?v=20261227a"></script>
   <script src="/static/gateway.js?v=20261227a"></script>
   <script src="/static/perception.js?v=20261228d"></script>
   <script src="/static/control.js?v=20261228c"></script>
   <script src="/static/app.bundle.js?v=20261228d"></script>
-    <script type="module" src="/static/vitals.bundle.js?v=20261228c"></script>
+    <script type="module" src="/static/vitals.bundle.js?v=20261228e"></script>
   </body>
 
 </html>

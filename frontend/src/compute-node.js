@@ -112,7 +112,10 @@ class ComputeNodePanel {
     });
 
     window.addEventListener("robonix:settings", () => this.connect(true));
-    window.addEventListener("robonix:i18n", () => this.renderLabels());
+    window.addEventListener("robonix:i18n", () => {
+      this.renderLabels();
+      this.setSource(lastSource, this.badgeValue?.title);
+    });
     window.addEventListener("robonix:theme", () => {
       if (this.isOpen()) this.draw();
     });
@@ -152,7 +155,8 @@ class ComputeNodePanel {
       this.badgeValue.innerHTML = "";
       const key =
         source === "vitals" ? t("Live vitals") :
-        source === "unavailable" ? t("No model") : t("Connecting");
+        source === "unavailable" ? t("Telemetry unavailable") :
+          source === "stale" ? t("Telemetry delayed") : t("Connecting");
       this.badgeValue.append(document.createTextNode(key));
       this.badgeValue.title = error || "";
     }
@@ -215,7 +219,7 @@ class ComputeNodePanel {
       if (unit) unit.textContent = metric.unit;
     });
     if (this.updatedAt && latest) {
-      this.updatedAt.textContent = new Date(latest.ts).toLocaleTimeString(undefined, {
+      this.updatedAt.textContent = new Date(latest.ts).toLocaleTimeString(document.documentElement.lang || undefined, {
         hour12: false,
       });
     }
@@ -240,7 +244,7 @@ class ComputeNodePanel {
         if (event.type === "source") {
           if (event.source === "unavailable") {
             // This deployment surfaces no compute-node signals: the modal keeps
-            // showing "No model" and we stop retrying.
+            // showing the unavailable state and we stop retrying.
             this.setSource("unavailable", event.error || "");
             if (this.socket === socket) this.socket = null;
             socket.close(1000, "No compute-node signals");

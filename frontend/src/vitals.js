@@ -62,6 +62,17 @@ const t = (key, params) => (window.RobonixI18N
 
 const byId = (id) => document.getElementById(id);
 
+function confirmAlertClear(message) {
+  const dialog = byId("vitalsClearDialog");
+  if (!dialog || dialog.open) return false;
+  byId("vitalsClearMessage").textContent = message;
+  dialog.returnValue = "";
+  return new Promise(resolve => {
+    dialog.addEventListener("close", () => resolve(dialog.returnValue === "clear"), { once: true });
+    dialog.showModal();
+  });
+}
+
 function clear(node) {
   if (node) node.replaceChildren();
 }
@@ -85,6 +96,7 @@ function ensureProviderCard() {
   providerCard.className = "vitals-provider-card";
   providerCard.hidden = true;
   providerCard.setAttribute("role", "dialog");
+  providerCard.setAttribute("aria-label", t("Provider details"));
   document.body.appendChild(providerCard);
   document.addEventListener("pointerdown", (event) => {
     if (providerCard.hidden) return;
@@ -209,7 +221,7 @@ function toggleProviderCard(anchor, item) {
   title.textContent = item.id;
   const kind = document.createElement("span");
   kind.className = "vitals-provider-card-kind";
-  kind.textContent = item.kind || "";
+  kind.textContent = t(item.kind) || "";
   titleWrap.append(title, kind);
   const close = document.createElement("button");
   close.type = "button";
@@ -234,7 +246,7 @@ function toggleProviderCard(anchor, item) {
   body.appendChild(meta);
 
   if (item.registrationId) {
-    body.appendChild(providerCardValue("registration_id", item.registrationId, "vitals-provider-card-code"));
+    body.appendChild(providerCardValue(t("Registration ID"), item.registrationId, "vitals-provider-card-code"));
   }
 
   const description = document.createElement("section");
@@ -339,7 +351,7 @@ function formatAge(timestampMs) {
 
 function formatDateTime(timestampMs) {
   if (!timestampMs) return "--";
-  return new Intl.DateTimeFormat(undefined, {
+  return new Intl.DateTimeFormat(document.documentElement.lang || undefined, {
     month: "short",
     day: "2-digit",
     hour: "2-digit",
@@ -1366,7 +1378,12 @@ class VitalsDashboard {
     byId("vitalsModulesTab")?.addEventListener("click", () => this.setSoftwareMode("modules"));
     byId("vitalsProvidersTab")?.addEventListener("click", () => this.setSoftwareMode("providers"));
     window.addEventListener("robonix:page", (event) => this.setActive(event.detail?.name === "vitals"));
-    window.addEventListener("robonix:i18n", () => this.renderAll());
+    window.addEventListener("robonix:i18n", () => {
+      closeProviderCard();
+      providerCard?.setAttribute("aria-label", t("Provider details"));
+      this.renderAll();
+      if (this.currentAlert) this.renderWarning(this.currentAlert);
+    });
     window.addEventListener("robonix:settings", () => {
       if (this.everActivated) this.connect();
     });
@@ -1374,7 +1391,7 @@ class VitalsDashboard {
       this.viewport?.setActive(this.active && !document.hidden);
     });
     document.addEventListener("keydown", (event) => {
-      if (event.key !== "Escape") return;
+      if (event.key !== "Escape" || byId("vitalsClearDialog")?.open) return;
       if (!byId("vitalsWarningLayer")?.hidden) this.closeWarning();
       else if (!byId("vitalsAlertPanelLayer")?.hidden) this.closeAlertPanel();
     });
@@ -1578,7 +1595,7 @@ class VitalsDashboard {
     this.selectedComponentId = componentId;
     this.viewport?.selectComponent(componentId);
     if (byId("vitalsStageSelection")) {
-      byId("vitalsStageSelection").textContent = this.selectedComponent()?.label || componentId;
+      byId("vitalsStageSelection").textContent = t(this.selectedComponent()?.label) || componentId;
     }
     this.renderComponents();
     this.renderInspector();
@@ -1686,9 +1703,9 @@ class VitalsDashboard {
     copy.className = "vitals-alert-copy";
     const heading = document.createElement("header");
     const title = document.createElement("strong");
-    title.textContent = alert.label || alert.sourceId || t("Health alert");
+    title.textContent = t(alert.label) || alert.sourceId || t("Health alert");
     const source = document.createElement("span");
-    source.textContent = `${alert.sourceType || "source"} · ${alert.status || "active"}`;
+    source.textContent = `${t(alert.sourceType || "source")} · ${!alert.status || alert.status === "active" ? t("Ongoing") : t(alert.status)}`;
     heading.append(title, source);
     const detail = document.createElement("p");
     // Details are backend-provided English sentences: run them through t() so
@@ -1758,12 +1775,12 @@ class VitalsDashboard {
     if (this.alertMode !== "history") return;
     const count = this.alertHistory.length;
     if (!count) return;
-    const confirmed = window.confirm(
+    const confirmed = await confirmAlertClear(
       t(count === 1
         ? "Delete {count} resolved incident from local history? Open alerts are kept."
         : "Delete {count} resolved incidents from local history? Open alerts are kept.", { count })
     );
-    if (!confirmed) return;
+    if (!confirmed || this.alertMode !== "history") return;
     const button = byId("vitalsClearAlertHistory");
     if (button) button.disabled = true;
     try {
@@ -1783,6 +1800,19 @@ class VitalsDashboard {
     }
   }
 
+  renderWarning(alert) {
+    const dialog = byId("vitalsWarningLayer").querySelector(".vitals-warning-dialog");
+    dialog?.setAttribute("data-severity", safeHealth(alert.severity));
+    if (byId("vitalsWarningSeverity")) byId("vitalsWarningSeverity").textContent = t(safeHealth(alert.severity).toUpperCase());
+    if (byId("vitalsWarningTitle")) byId("vitalsWarningTitle").textContent = t(alert.label) || t("Robot alert");
+    if (byId("vitalsWarningDetail")) byId("vitalsWarningDetail").textContent = t(alert.detail || "A health anomaly requires attention.");
+    if (byId("vitalsWarningSource")) byId("vitalsWarningSource").textContent = `${t(alert.sourceType)}: ${alert.sourceId}`;
+    if (byId("vitalsWarningTime")) byId("vitalsWarningTime").textContent = formatDateTime(alert.firstSeenAtMs);
+    if (byId("vitalsWarningInspect")) {
+      byId("vitalsWarningInspect").textContent = alert.sourceType === "component" ? t("Inspect component") : t("Open alert center");
+    }
+  }
+
   showNextWarning() {
     const layer = byId("vitalsWarningLayer");
     if (!layer?.hidden || this.currentAlert) return;
@@ -1791,16 +1821,7 @@ class VitalsDashboard {
       const alert = this.alerts.find((candidate) => Number(candidate.id) === Number(alertId));
       if (!alert?.conditionActive) continue;
       this.currentAlert = alert;
-      const dialog = layer.querySelector(".vitals-warning-dialog");
-      dialog?.setAttribute("data-severity", safeHealth(alert.severity));
-      if (byId("vitalsWarningSeverity")) byId("vitalsWarningSeverity").textContent = t(safeHealth(alert.severity).toUpperCase());
-      if (byId("vitalsWarningTitle")) byId("vitalsWarningTitle").textContent = alert.label || t("Robot alert");
-      if (byId("vitalsWarningDetail")) byId("vitalsWarningDetail").textContent = t(alert.detail || "A health anomaly requires attention.");
-      if (byId("vitalsWarningSource")) byId("vitalsWarningSource").textContent = `${alert.sourceType}: ${alert.sourceId}`;
-      if (byId("vitalsWarningTime")) byId("vitalsWarningTime").textContent = formatDateTime(alert.firstSeenAtMs);
-      if (byId("vitalsWarningInspect")) {
-        byId("vitalsWarningInspect").textContent = alert.sourceType === "component" ? t("Inspect component") : t("Open alert center");
-      }
+      this.renderWarning(alert);
       layer.hidden = false;
       byId("vitalsWarningDismiss")?.focus();
       return;
@@ -1851,12 +1872,12 @@ class VitalsDashboard {
     if (byId("vitalsRobotName")) byId("vitalsRobotName").textContent = description?.displayName || t("Robot");
     if (byId("vitalsRobotMeta")) {
       byId("vitalsRobotMeta").textContent = description
-        ? t("{id} · {family}", { id: description.id, family: description.family || t("generic") })
+        ? t("{id} · {family}", { id: description.id, family: t(description.family) || t("generic") })
         : t("Waiting for Soma");
     }
     if (byId("vitalsStageName")) byId("vitalsStageName").textContent = description?.displayName || t("Robot");
     if (byId("vitalsStageSelection")) {
-      byId("vitalsStageSelection").textContent = this.selectedComponent()?.label || description?.displayName || t("Robot");
+      byId("vitalsStageSelection").textContent = t(this.selectedComponent()?.label) || description?.displayName || t("Robot");
     }
     const dimensions = description?.dimensions;
     if (byId("vitalsStageDimensions")) {
@@ -1928,7 +1949,7 @@ class VitalsDashboard {
     // Sub-second precision below 10s: the readout visibly ticks, so it is
     // obvious at a glance whether telemetry is still arriving or frozen.
     const seconds = Math.max(0, (Date.now() - latest) / 1000);
-    node.textContent = seconds < 10 ? `${seconds.toFixed(1)}s` : formatAge(latest);
+    node.textContent = seconds < 10 ? t("{seconds}s", { seconds: seconds.toFixed(1) }) : formatAge(latest);
   }
 
   renderSources() {
@@ -1983,7 +2004,7 @@ class VitalsDashboard {
       const label = document.createElement("strong");
       const labelText = document.createElement("span");
       labelText.className = "vitals-component-label";
-      labelText.textContent = component.label || component.localId || component.id;
+      labelText.textContent = t(component.label) || component.localId || component.id;
       label.appendChild(labelText);
       if (isComputeNode) {
         // The row opens a telemetry modal instead of the inspector: say so.
@@ -1993,7 +2014,7 @@ class VitalsDashboard {
         label.appendChild(badge);
       }
       const type = document.createElement("span");
-      type.textContent = component.type || t("component");
+      type.textContent = t(component.type) || t("component");
       copy.append(label, type);
       const status = document.createElement("span");
       status.className = `vitals-status-dot ${safeHealth(healthMap.get(component.id))}`;
@@ -2046,7 +2067,7 @@ class VitalsDashboard {
     const health = this.selectedHealth();
     const root = byId("vitalsInspectorBody");
     clear(root);
-    if (byId("vitalsInspectorTitle")) byId("vitalsInspectorTitle").textContent = component?.label || t("Robot");
+    if (byId("vitalsInspectorTitle")) byId("vitalsInspectorTitle").textContent = t(component?.label) || t("Robot");
     if (byId("vitalsInspectorPath")) byId("vitalsInspectorPath").textContent = component?.id || "body";
     setHealthLabel(byId("vitalsInspectorHealth"), health?.visualState || health?.health || "unknown");
     if (!component) {
@@ -2059,7 +2080,7 @@ class VitalsDashboard {
 
     const identity = this.inspectorSection(t("Identity"));
     identity.append(
-      this.detailRow(t("Type"), component.type),
+      this.detailRow(t("Type"), t(component.type)),
       this.detailRow(t("Parent"), component.parentId || t("root")),
       this.detailRow(t("Providers"), (component.providers || []).join(", ")),
       this.detailRow(t("URDF link"), component.urdfLink),
@@ -2169,13 +2190,13 @@ class VitalsDashboard {
       const namespaceMismatch = caps.some((cap) => cap.namespaceMismatch);
       const state = document.createElement("span");
       state.textContent = isModules
-        ? [item.state, item.reasonCode].filter(Boolean).join(" · ")
+        ? [t(item.state), t(item.reasonCode)].filter(Boolean).join(" · ")
         : [t(item.state || "unknown"), namespaceMismatch ? t("namespace mismatch") : ""]
             .filter(Boolean)
             .join(" · ");
       state.title = isModules ? item.detail || state.textContent : item.stateDetail || state.textContent;
       const source = document.createElement("span");
-      source.textContent = isModules ? item.source || item.providerId || "--" : item.namespace || "--";
+      source.textContent = isModules ? t(item.source) || item.providerId || "--" : item.namespace || "--";
       source.title = source.textContent;
       const llmCaps = caps.filter((cap) => cap.llmCallable).length;
       const tail = document.createElement("span");
