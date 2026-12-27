@@ -146,7 +146,7 @@ const perceptionNarrowMedia = window.matchMedia("(max-width: 1100px)");
 
 const perceptionGroupDefs = [
   { id: "cameras", label: "Cameras", preset: null, color: "#38bdf8" },
-  { id: "map", label: "Map", preset: "Map", color: "#34d399" },
+  { id: "map", label: "Map", preset: "Map", color: "var(--accent)" },
   { id: "status", label: "Status", preset: "Status", color: "#aa7bec" },
   { id: "other", label: "Other", preset: null, color: "#94a3b8" },
 ];
@@ -1983,7 +1983,7 @@ function perceptionMountPose(entry, main, stage) {
     context.save();
     context.translate(rx, ry);
     context.rotate(-pose.yaw);
-    context.fillStyle = light ? "#059669" : "#34d399";
+    context.fillStyle = perceptionThemeColor("#aa7bec", light);
     context.beginPath();
     context.moveTo(11, 0);
     context.lineTo(-7, 8);

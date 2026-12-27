@@ -29,18 +29,25 @@ test("real capture, cold depth, bounded translation/rotation and stopping", asyn
   const yaw = sample => 2 * Math.atan2(sample.orientation.z, sample.orientation.w);
   for (const [key, name] of [["s", "translation"], ["d", "rotation"]]) {
     const before = await readOdom();
+    const started = Date.now();
     await page.locator("#gatewayDrive").click();
     await page.keyboard.press(key);
     await expect(page.locator("#gatewayDriveStatus")).toHaveText("Move completed", { timeout: (move.invoke_timeout_s || 30) * 1000 + 5000 });
     await page.keyboard.press("Escape");
+    // A cached zero-velocity sample can predate the move.
+    const stamp = sample => sample.stamp.sec + sample.stamp.nanosec / 1e9;
+    let after;
     await expect.poll(async () => {
-      const sample = await readOdom();
-      return Math.abs(sample.linear_velocity.x) + Math.abs(sample.angular_velocity.z);
-    }, { timeout: 12000 }).toBeLessThan(.02);
-    const after = await readOdom();
+      after = await readOdom();
+      return stamp(after) > stamp(before) &&
+        Math.abs(after.linear_velocity.x) + Math.abs(after.angular_velocity.z) < .02;
+    }, { timeout: 12000, message: name + ": waiting for fresh stopped odometry" }).toBe(true);
     const delta = yaw(after) - yaw(before);
     results[name] = { before, after, distance: Math.hypot(after.position.x-before.position.x, after.position.y-before.position.y),
       angle: Math.abs(Math.atan2(Math.sin(delta), Math.cos(delta))) * 180 / Math.PI };
+    results[name].wallSeconds = (Date.now() - started) / 1000;
+    results[name].simulationSeconds = stamp(after) - stamp(before);
+    console.log("WEBOTS_STEP", name, JSON.stringify(results[name]));
     if (name === "translation") {
       expect(results[name].distance).toBeGreaterThan(.085);
       expect(results[name].distance).toBeLessThan(.12);

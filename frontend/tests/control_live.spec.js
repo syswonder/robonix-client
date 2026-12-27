@@ -61,16 +61,20 @@ test('live robot telemetry, keyboard movement, ownership and automatic stop', as
   }
   await page.screenshot({ path: info.outputPath('live-control.png') });
   await page.locator('.workspace-mode-btn[data-workspace-mode="observe"]').click();
-  if (page.viewportSize().width <= 1100 && !await page.locator('#perceptionViews').evaluate(el => el.classList.contains('drawer-open'))) {
-    await page.locator('#perceptionViewsToggle').click();
-  }
+  // Entering through Control can collapse Views even on a wide screen.
+  const views = page.locator('#perceptionViewsToggle');
+  if (await views.getAttribute('aria-expanded') === 'false') await views.click();
   await page.locator(`.perception-row[data-view-id="source:${camera.id}"] .perception-row-main`).click();
   await page.getByText('Rendering', { exact: true }).click();
   await page.getByLabel('Render kind', { exact: true }).selectOption('fields');
   await page.getByRole('button', { name: 'Apply view', exact: true }).click();
   await expect(page.locator('#gatewayMain .metric-grid')).toContainText('encoding');
+  const rendering = page.locator("#perceptionStageActions details[open] summary");
+  if (await rendering.isVisible()) await rendering.click();
   await page.locator('.workspace-mode-btn[data-workspace-mode="control"]').click();
-  await expect(page.locator(`.control-sensor-card[data-sensor-id="${camera.id}"] .control-mini-kv-grid`)).toContainText('encoding');
+  // Observe and Control share the selected main view. It is not a rail card.
+  await expect(page.locator('.workspace-mode-btn[data-workspace-mode="control"]')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#gatewayMain .metric-grid:visible')).toContainText('encoding');
   await page.locator('.nav-rail button[data-page="chat"]').click();
   const path = info.outputPath('live-result.json'); fs.writeFileSync(path, JSON.stringify(result,null,2));
   await info.attach('live-result', { path, contentType: 'application/json' });

@@ -1533,6 +1533,12 @@ h1 {
   animation: dotBreathe 3.2s ease-in-out infinite;
 }
 
+.status-chip:not(.online):not(.offline) .dot {
+  background: var(--dim);
+  box-shadow: none;
+  animation: none;
+}
+
 .status-chip.offline .dot {
   background: var(--danger);
   box-shadow: 0 0 6px color-mix(in srgb, var(--danger) 50%, transparent);

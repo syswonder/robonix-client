@@ -3016,8 +3016,8 @@ pre.gateway-generic-sample {
 }
 
 .control-sensor-type-tag.lidar {
-  background: color-mix(in srgb, var(--success) 16%, transparent);
-  color: var(--badge-success-fg);
+  background: var(--accent-active-bg);
+  color: var(--badge-accent-fg);
 }
 
 .control-sensor-type-tag.cloud {
@@ -3150,9 +3150,9 @@ pre.gateway-generic-sample {
 .control-sensor-metric-pill {
   padding: 2px 7px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--success) 15%, transparent);
-  border: 1px solid color-mix(in srgb, var(--success) 38%, transparent);
-  color: var(--badge-success-fg);
+  background: var(--accent-active-bg);
+  border: 1px solid var(--accent-active-border);
+  color: var(--badge-accent-fg);
   font: 600 10px/1.3 var(--mono);
   white-space: nowrap;
 }

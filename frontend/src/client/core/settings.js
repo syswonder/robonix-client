@@ -254,13 +254,14 @@ export function renderSystem(data) {
   state.lastSystemData = data;
   const summary = data.summary || {};
   const stateLabel = data.error ? "offline" : summary.state || "unknown";
-  const online = !data.error;
+  const offline = stateLabel === "offline";
+  const online = ["ready", "idle", "degraded"].includes(stateLabel);
   $("connectionState").textContent = t(stateLabel);
-  $("refreshSystem").classList.toggle("offline", !online);
+  $("refreshSystem").classList.toggle("offline", offline);
   $("refreshSystem").classList.toggle("online", online);
-  $("refreshSystem").classList.toggle("degraded", summary.state === "degraded");
+  $("refreshSystem").classList.toggle("degraded", stateLabel === "degraded");
   maybe("endpointBadge")?.classList.toggle("online", online);
-  maybe("endpointBadge")?.classList.toggle("offline", !online);
+  maybe("endpointBadge")?.classList.toggle("offline", offline);
   if (maybe("connectNow")) {
     const connectBtn = $("connectNow");
     const label = connectBtn.querySelector(".connect-label") || connectBtn;
