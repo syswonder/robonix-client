@@ -1985,13 +1985,13 @@ h2 {
 }
 
 .bt-branch-badge.branch-true {
-  fill: var(--bt-tag-loop-bg);
+  fill: var(--hl-add-bg);
   stroke: var(--success);
   stroke-width: 1.1;
 }
 
 .bt-branch-text.branch-true-text {
-  fill: var(--bt-tag-loop-fg);
+  fill: var(--badge-success-fg);
   font: 700 8px/1 var(--font-sans);
   pointer-events: none;
 }
