@@ -69,4 +69,9 @@ test('RTDL node, history and Executor share readable JSON and lossless image cop
   await page.locator('#savedRtdlList summary').first().click();
   await page.locator('#savedRtdlList details[open] .call-detail-trigger').first().click();
   await inspect('#callDetailModal');
+  await page.locator('#closeCallDetail').click();
+  await page.locator('#closeActiveRtdl').click();
+  await expect(page.locator('#activeRtdlModal')).toBeHidden();
+  await page.locator('#closeInspectorBtn').click();
+  await expect(page.locator('#chatSidebar')).not.toHaveClass(/open/);
 });

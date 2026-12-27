@@ -83,3 +83,13 @@ test("unknown Atlas never shows a green connection and can retry", async ({page}
   await expect(page.locator("#refreshSystem")).toHaveClass(/online/);
   await expect(page.locator("#connectNow")).toBeHidden();
 });
+
+test("sidebar buttons switch between perception, Studio and chat", async ({page}) => {
+  await page.route("**/api/**", r => r.fulfill({json:{available:false}}));
+  await page.goto("/#chat");
+  for (const name of ["cockpit", "studio", "chat"]) {
+    const button = page.locator('button[data-page="' + name + '"]');
+    await button.click();
+    await expect(button).toHaveClass(/active/);
+  }
+});

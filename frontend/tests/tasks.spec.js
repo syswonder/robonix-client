@@ -17,10 +17,24 @@ async function openDisplayPanel(page, view) {
   const panel = page.locator('#chatSidebar');
   if (!/\bopen\b/.test(await panel.getAttribute('class') || '')) await page.locator('#toggleInspector').click();
   await expect(panel).toHaveClass(/\bopen\b/);
+  // The opening transition wraps the plan label while the panel is narrow.
+  // Measure the tree only after width and flex-basis reach their final values.
+  await panel.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)));
   if (view) await page.locator(`[data-sidebar-view="${view}"]`).click();
 }
 
+// These tests inject Executor snapshots directly. A hostless poll clears them,
+// and the generic offline mock marks them unavailable. Model an outstanding
+// poll so only the test updates its snapshot. Tests of polling use prepare().
+async function holdExecutorSnapshot(page) {
+  await page.evaluate(() => {
+    $('robotHost').value = 'robot.invalid';
+    state.activePlansInFlight = true;
+  });
+}
+
 async function populate(page, count = 12) {
+  await holdExecutorSnapshot(page);
   await page.evaluate(count => {
     state.taskState = {taskId:'T12',goal:'向后移动2米',status:'in_progress',tasks:Array.from({length:count},(_,i)=>({
       taskId:`T${i+1}`,goal:'确认厨房在当前场景中的位置（地图坐标系下的区域/目标点）'.repeat(3),status:i===0?'superseded':i===count-1?'in_progress':'done',planIds:i===count-1?['fixture-plan']:[],
@@ -308,14 +322,6 @@ test('session list collapses, remembers state, and session dialogs are custom', 
 
 test('executor updates keep panel and tree positions stable', async ({page}) => {
   await prepare(page);
-  await page.waitForFunction(() => {
-    const sidebar = document.querySelector('#chatSidebar');
-    const width = sidebar.getBoundingClientRect().width;
-    const previous = Number(sidebar.dataset.testStableWidth || 0);
-    sidebar.dataset.testStableWidth = String(width);
-    return width === previous && width > 0;
-  });
-  await page.waitForTimeout(350);
   await populate(page,12);
   const positions = () => page.evaluate(() => ['.current-goal-panel', '#taskList', '#sidebarMenu'].map(s => {
     const r=document.querySelector(s).getBoundingClientRect(); return [r.top,r.height];
@@ -343,10 +349,8 @@ test('executor updates keep panel and tree positions stable', async ({page}) => 
 
 async function ownershipFixture(page) {
   await prepare(page);
+  await holdExecutorSnapshot(page);
   await page.evaluate(() => {
-    // A hostless 2 s poll clears executorPlans. Query the mocked endpoint instead
-    // so a slow browser retains the fixture just like a transient failed poll.
-    $("robotHost").value = "robot.invalid";
     const plan = id => ({planId:id,round:1,nodes:[{index:0,opId:id,description:id,call:{callId:`call-${id}`,name:id,args:{}}}]});
     state.messages=[{id:'fixture-message',role:'user',text:'Task ownership experiment'}];
     state.taskState={taskId:'A',goal:'Task A',status:'done',tasks:[

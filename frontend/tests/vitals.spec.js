@@ -538,6 +538,10 @@ test("keeps an incident until recovery and operator confirmation", async ({ page
   await page.locator(".vitals-alert-action").click();
   await expect(page.locator("#vitalsAlertCount")).toHaveText("0");
   await expect(page.locator("#vitalsAlertList .vitals-alert-row")).toHaveCount(0);
+  if (page.viewportSize().width > 900) {
+    await page.locator("#vitalsAlertPanelScrim").click({ position: { x: 8, y: 20 } });
+    await expect(page.locator("#vitalsAlertPanelLayer")).toBeHidden();
+  }
 });
 
 test("renders the failed component with a strong red material", async ({ page }) => {

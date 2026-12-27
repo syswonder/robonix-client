@@ -738,6 +738,9 @@ test("Speed presets scale twist limits and move mode disarms on Escape", async (
   await page.keyboard.up("ArrowLeft");
   await page.keyboard.press("Escape");
   await expect.poll(() => twistCmds.at(-1)).toMatchObject({ linear_x: 0, angular_z: 0 });
+  // Keyup and Escape can each send a zero. Wait for disarm to finish
+  // before counting commands from the next controller.
+  await expect(page.locator("#gatewayDrive")).toBeEnabled();
   twistCmds = [];
   await page.locator("#gatewayControllerSelect").selectOption("step-base");
   await page.locator("#gatewayDrive").click();
