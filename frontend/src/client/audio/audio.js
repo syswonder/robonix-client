@@ -690,7 +690,7 @@ export async function renderAllPrimitiveCards(route) {
   }
 
   updateSessionRoleBadges();
-  window.RobonixI18N?.applyDocument();
+  // New cards are translated on creation. A document-wide pass resets live status labels.
 
   await Promise.all(allProviders.map((p) => loadPrimitiveCardDevices(p, cardMap.get(p.id))));
 }

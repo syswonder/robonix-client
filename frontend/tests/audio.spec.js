@@ -135,3 +135,41 @@ test("loads primitive device lists only when the audio page opens", async ({ pag
   await expect(page.locator("#primitiveCardsContainer .primitive-card")).toHaveCount(providers.length);
   await expect.poll(() => [...deviceRequests].sort()).toEqual([...providers].sort());
 });
+
+test("voice enrollment keeps its duration and refreshing devices preserves live status", async ({ page }) => {
+  const provider = { id: "audio_driver" };
+  let enrolled;
+  await page.addInitScript(() => localStorage.setItem("robonix.lang", "en"));
+  await page.route("**/api/**", (route) => {
+    const request = route.request();
+    switch (new URL(request.url()).pathname) {
+      case "/api/defaults":
+        return route.fulfill({ json: { robotHost: "192.0.2.10", recordSeconds: 12 } });
+      case "/api/audio-route/providers":
+        return route.fulfill({ json: { micProviders: [provider], speakerProviders: [] } });
+      case "/api/audio-route/devices":
+        return route.fulfill({ json: { devices: [] } });
+      case "/api/voiceprint/enroll":
+        enrolled = request.postDataJSON();
+        return route.fulfill({ json: { ok: true, userId: enrolled.userId, bytes: 2048 } });
+      default:
+        return route.fulfill({ json: { ok: true } });
+    }
+  });
+  await page.goto("/#audio");
+  await page.locator("details:has(#enrollVoice) summary").click();
+  await page.locator("#enrollUserId").fill("demo");
+  await page.locator("#recordSeconds").fill("6");
+  await page.locator("#enrollVoice").click();
+  await expect.poll(() => enrolled).toMatchObject({ userId: "demo", seconds: 6 });
+  await expect(page.locator("#enrollState")).toHaveText("enrolled");
+  await page.locator("details:has(#checkAudioServer) summary").click();
+  await page.locator("#checkAudioServer").click();
+  await expect(page.locator("#audioServerState")).toHaveText("online");
+  const devices = page.waitForResponse("**/api/audio-route/devices");
+  await page.locator("#refreshAudioDevices").click();
+  await devices;
+  await expect(page.locator("#refreshAudioRoute")).toBeEnabled();
+  await expect(page.locator("#audioServerState")).toHaveText("online");
+  await expect(page.locator("#enrollState")).toHaveText("enrolled");
+});

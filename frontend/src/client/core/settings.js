@@ -137,22 +137,20 @@ export function bindSettings() {
   if (userEl) userEl.textContent = state.settings.userId || "voice:client";
   renderSessionChip();
 
-  [
-    "robotHost",
-    "robotHostSettings",
-    "atlasPort",
-    "atlasPortSettings",
-    "liaisonEndpoint",
-    "userId",
-    "settingsUserId",
-    "recordSeconds",
-    "settingsRecordSeconds",
-    "language",
-    "enrollUserId",
-    "enrollUserName",
-  ].forEach((id) => maybe(id)?.addEventListener("change", syncConnectionSettings));
-  ["settingsUserId", "settingsRecordSeconds"].forEach((id) => {
+  ["robotHost", "atlasPort", "userId", "language", "liaisonEndpoint"].forEach((id) => {
+    maybe(id)?.addEventListener("change", () => syncConnectionSettings(false));
+  });
+  ["robotHostSettings", "atlasPortSettings", "settingsUserId", "settingsRecordSeconds"].forEach((id) => {
     maybe(id)?.addEventListener("change", () => syncConnectionSettings(true));
+  });
+  // Changing enrollment fields must not rediscover devices and move the
+  // enrollment button while the user is clicking it.
+  ["enrollUserId", "enrollUserName", "recordSeconds"].forEach((id) => {
+    maybe(id)?.addEventListener("change", () => {
+      if (id === "recordSeconds") $("settingsRecordSeconds").value = $(id).value;
+      state.settings = collectSettings();
+      saveSettings();
+    });
   });
   maybe("gatewayUrlSettings")?.addEventListener("change", () => {
     setText("settingsStatus", t("Changed locally. Select Save to persist."));
