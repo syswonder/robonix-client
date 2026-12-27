@@ -21,6 +21,7 @@ from robonix_client.vitals_transport import (
     SOMA_GET_YAML_PATH,
     _description_loop,
     _hardware_loop,
+    _modules_loop,
     _hardware_poll_loop,
     _store_hardware_snapshot,
     aggregate_component_health,
@@ -398,6 +399,22 @@ class RobotDescriptionLoadTest(unittest.IsolatedAsyncioTestCase):
 
 
 class VitalsPollingTest(unittest.IsolatedAsyncioTestCase):
+    async def test_no_ready_event_when_module_discovery_fails(self):
+        queue = asyncio.Queue()
+        with patch(
+            "robonix_client.vitals_transport.capability_endpoint",
+            endpoint_mock(AsyncMock(side_effect=RuntimeError("no modules"))),
+        ):
+            task = asyncio.create_task(_modules_loop(ClientSettings(), queue))
+            try:
+                event = await asyncio.wait_for(queue.get(), timeout=2)
+                self.assertEqual((event["source"], event["state"]), ("modules", "error"))
+            finally:
+                task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await task
+
+
     async def test_hardware_poll_loop_emits_on_demand_snapshots(self):
         """StreamVitals is change-driven; the poll loop is the steady cadence."""
         response = vitals_client_pb2.GetVitals_Response(

@@ -454,10 +454,13 @@ class RobotViewport {
 
   applyTheme() {
     const light = isLightTheme();
-    const bgHex = light ? 0xf2f3fa : 0x0c0d14;
-    const floorHex = light ? 0xe9eaf5 : 0x141521;
-    const gridCenterHex = light ? 0xa7a2c6 : 0x494265;
-    const gridCellHex = light ? 0xd5d6e9 : 0x292a40;
+    const theme = getComputedStyle(this.container);
+    const token = (name) => new THREE.Color(theme.getPropertyValue(name).trim()).getHex();
+    this.selectionColor = token("--accent");
+    const bgHex = token("--surface-stage");
+    const floorHex = token("--bg-2");
+    const gridCenterHex = token("--dim");
+    const gridCellHex = token("--panel-3");
     const gridOpacity = light ? 0.56 : 0.36;
 
     this.scene.background = new THREE.Color(bgHex);
@@ -1152,7 +1155,7 @@ class RobotViewport {
     });
     if (this.selectionHelper) {
       const selectedHealth = safeHealth(this.componentHealth.get(this.selectedComponentId));
-      const baseSelect = isLightTheme() ? 0x7c3aed : 0xaa7bec;
+      const baseSelect = this.selectionColor;
       const color = selectedHealth === "unknown" || selectedHealth === "ok"
         ? new THREE.Color(baseSelect)
         : HEALTH_COLORS[selectedHealth];
@@ -1194,7 +1197,7 @@ class RobotViewport {
     const object = (this.componentObjects.get(this.selectedComponentId) || []).at(-1);
     if (!object) return;
     const health = safeHealth(this.componentHealth.get(this.selectedComponentId));
-    const baseSelect = isLightTheme() ? 0x7c3aed : 0xaa7bec;
+    const baseSelect = this.selectionColor;
     const color = health === "unknown" || health === "ok" ? baseSelect : HEALTH_COLORS[health];
     const geometry = new THREE.BoxGeometry(1, 1, 1);
     const fill = new THREE.Mesh(
@@ -1425,6 +1428,7 @@ class VitalsDashboard {
     const oldSocket = this.socket;
     this.socket = null;
     oldSocket?.close(1000, "Vitals reconnect");
+    this.sources.delete("client");
     this.sources.forEach((_value, key) => this.sources.set(key, { state: "connecting", error: "" }));
     byId("vitalsReconnect")?.classList.add("busy");
     this.renderSources();
@@ -1454,6 +1458,8 @@ class VitalsDashboard {
       this.socket = null;
       byId("vitalsReconnect")?.classList.remove("busy");
       if (!this.active) return;
+      this.sources.set("client", { state: "error", error: t("Vitals WebSocket failed") });
+      this.renderSources();
       this.reconnectTimer = window.setTimeout(() => {
         this.reconnectTimer = 0;
         this.connect();
@@ -1480,6 +1486,9 @@ class VitalsDashboard {
       const endpoint = event.atlasEndpoint;
       if (endpoint && this.atlasEndpoint !== null && this.atlasEndpoint !== endpoint) {
         this.resetRobot();
+        this.modules = null;
+        this.providers = null;
+        this.renderSoftware();
         this.description = null;
         this.descriptionProvisional = true;
         this.renderDescription();
@@ -1877,7 +1886,13 @@ class VitalsDashboard {
     );
     const moduleHealth = safeHealth(this.modules?.summary?.overall);
     const providerHealth = safeHealth(this.providers?.summary?.overall);
-    const overall = highestHealth([hardwareVisualState, moduleHealth, providerHealth]);
+    // A healthy Atlas directory cannot certify missing robot telemetry.
+    const reports = [hardwareVisualState, moduleHealth, providerHealth];
+    const worst = highestHealth(reports);
+    const complete = !reports.includes("unknown")
+      && ["hardware", "modules", "atlas"].every((key) => this.sources.get(key)?.state === "ready")
+      && !this.sources.has("client");
+    const overall = worst === "ok" && !complete ? "unknown" : worst;
     setHealthLabel(byId("vitalsOverallHealth"), overall);
     setHealthLabel(
       byId("vitalsInspectorHealth"),
@@ -1917,6 +1932,7 @@ class VitalsDashboard {
   }
 
   renderSources() {
+    this.renderOverview();
     const root = byId("vitalsSourceStrip");
     clear(root);
     this.sources.forEach((source, key) => {

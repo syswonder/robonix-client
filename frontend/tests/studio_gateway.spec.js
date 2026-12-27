@@ -404,3 +404,39 @@ test("Studio embeds a manual direct Link in the panel like a registered HTTP Lin
   await expect(page.locator("#studioFrame")).toHaveAttribute("src", /manual-panel\/$/);
   await expect(page.frameLocator("#studioFrame").locator("main")).toHaveText("Manual direct panel");
 });
+
+test("Studio keeps a stalled direct connection recoverable across directory polls", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("robonix.lang", "en"));
+  await page.route("**/api/defaults", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(), gatewayUrl: "http://gateway.test:7870" } });
+  });
+  const links = ["alpha", "beta"].map(id => ({
+    id, title: id, kind: "http", panel_url: "http://proxy.test/" + id, direct_url: "http://direct.test/" + id,
+  }));
+  let mode = "offline";
+  await page.route("**/api/gateway/v1/links", route => route.fulfill(mode === "offline"
+    ? { status: 502 } : { json: { links: mode === "empty" ? [] : links } }));
+  await page.route("http://proxy.test/**", route => route.fulfill({ body: "Proxy ready" }));
+  await page.route("http://direct.test/**", route => route.request().isNavigationRequest()
+    && route.request().frame().parentFrame() ? undefined : route.fulfill({ body: "Direct tab" }));
+  await page.goto("/#studio");
+  await expect(page.locator("#studioEmptyScanBtn")).toHaveText("Retry connection");
+  mode = "empty";
+  await page.locator("#studioEmptyScanBtn").click();
+  await expect(page.locator("#studioEmptyScanBtn")).toHaveText("Refresh directory");
+  mode = "online";
+  await page.locator("#studioEmptyScanBtn").click();
+  for (const link of links) {
+    await page.getByRole("tab", { name: link.title }).click();
+    await page.locator("#studioRouteSettings summary").click();
+    await page.locator("#studioRouteMode").selectOption("direct");
+    await page.locator("#studioRouteForm button").click();
+    await expect(page.locator("#studioLinkSwitchProxy")).toBeVisible({ timeout: 13000 });
+    await page.waitForResponse("**/api/gateway/v1/links");
+    await expect(page.locator("#studioLinkNoticeOpen")).toHaveAttribute("href", link.direct_url);
+    await page.locator("#studioLinkSwitchProxy").click();
+    await expect(page.locator("#studioFrame")).toHaveAttribute("src", link.panel_url);
+    await expect(page.locator("#studioLinkNotice")).toBeHidden();
+  }
+});

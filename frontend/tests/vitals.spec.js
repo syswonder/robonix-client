@@ -712,3 +712,20 @@ test("renders a mobile manipulator with both base and arm", async ({ page }, tes
   expect(canvas.foregroundSamples).toBeGreaterThan(5);
   expect(canvas.distinctColors).toBeGreaterThan(3);
 });
+
+test("a healthy Atlas alone cannot turn incomplete telemetry green", async ({ page }) => {
+  await openVitals(page);
+  const overall = page.locator("#vitalsOverallHealth");
+  const send = (event) => page.evaluate((value) => window.__emitVitals(value), event);
+  await send({ type: "hardware", data: { summary: { overall: "ok" } } });
+  await send({ type: "modules", data: { summary: { overall: "ok" } } });
+  await expect(overall).toHaveText("ok");
+  await send({ type: "source", source: "modules", state: "error" });
+  await expect(overall).toHaveText("unknown");
+  await send({ type: "source", source: "modules", state: "ready" });
+  await expect(overall).toHaveText("ok");
+  await send({ type: "hardware", data: null });
+  await expect(overall).toHaveText("unknown");
+  await send({ type: "modules", data: { summary: { overall: "error" } } });
+  await expect(overall).toHaveText("error");
+});

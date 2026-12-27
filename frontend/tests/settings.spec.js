@@ -63,3 +63,23 @@ test("CLI port takes priority independently, with browser settings as fallback",
   defaults.launchOverrides = [];
   await openSettings(page, browserSettings.robotHost, browserSettings.atlasPort, true);
 });
+
+test("unknown Atlas never shows a green connection and can retry", async ({page}) => {
+  let ready = false;
+  await page.route("**/api/**", route => {
+    const path = new URL(route.request().url()).pathname;
+    const json = path === "/api/defaults" ? launchDefaults :
+      path === "/api/settings" ? {ok:true, settings:serverSettings} :
+      path === "/api/system" && ready ? {summary:{state:"ready"}} : {};
+    return route.fulfill({json});
+  });
+  await page.goto("/#settings");
+  await expect(page.locator("#connectNow")).toBeVisible();
+  await expect(page.locator("#refreshSystem")).not.toHaveClass(/online/);
+  await page.locator("#refreshSystem").click();
+  await expect(page.locator("#endpointBadge")).not.toHaveClass(/online/);
+  ready = true;
+  await page.locator("#connectNow").click();
+  await expect(page.locator("#refreshSystem")).toHaveClass(/online/);
+  await expect(page.locator("#connectNow")).toBeHidden();
+});

@@ -1,5 +1,6 @@
+import { clearDetail, renderDetailJson } from "./detail_view.js";
 import { planRecordKey } from "./messages.js";
-import { LARGE_OUTPUT_CHARS, attachmentStore, persistCurrentConversation, storedOutputKeys } from "./storage.js";
+import { attachmentStore, persistCurrentConversation, storedOutputKeys } from "./storage.js";
 import { $, clear, maybe, t } from "../core/dom.js";
 import { buildAtlasEndpoint, collectSettings } from "../core/settings.js";
 import { SIDEBAR_VIEWS, TASK_ACTIVE, pendingRenders, state } from "../core/state.js";
@@ -41,94 +42,6 @@ export function leafResultForDisplay(leaf) {
   }
   return { ...leaf, output: t("[loading output…]") };
 }
-
-/// A camera capability answers with a sensor_msgs/Image as JSON whose `data`
-/// is a base64 JPEG/PNG. Shown as text that is tens of thousands of
-/// characters nobody can read, so the detail views draw the picture instead
-/// and replace `data` with a one-line note. Parsed once per leaf.
-export const IMAGE_ENCODINGS = { jpeg: "jpeg", jpg: "jpeg", png: "png", webp: "webp", gif: "gif" };
-export const leafImages = new WeakMap();
-
-export function leafOutputImage(leaf) {
-  const output = leaf?.output;
-  if (typeof output !== "string" || output.length <= LARGE_OUTPUT_CHARS) return null;
-  const cached = leafImages.get(leaf);
-  if (cached && cached.output === output) return cached.image;
-  let image = null;
-  try {
-    const parsed = JSON.parse(output);
-    const format = IMAGE_ENCODINGS[String(parsed?.encoding || parsed?.format || "").toLowerCase()];
-    if (format && typeof parsed.data === "string" && /^[A-Za-z0-9+/]+={0,2}$/.test(parsed.data)) {
-      image = {
-        parsed,
-        format,
-        src: `data:image/${format};base64,${parsed.data}`,
-        width: Number(parsed.width) || 0,
-        height: Number(parsed.height) || 0,
-        bytes: Math.floor((parsed.data.length * 3) / 4),
-      };
-    }
-  } catch {
-    // Not JSON: plain text output, shown as is.
-  }
-  leafImages.set(leaf, { output, image });
-  return image;
-}
-
-export function imageNote(image) {
-  const size = image.width && image.height ? ` ${image.width}×${image.height}` : "";
-  return t("[{format} image{size}, {kb} KB, shown above]", {
-    format: image.format.toUpperCase(),
-    size,
-    kb: (image.bytes / 1024).toFixed(1),
-  });
-}
-
-/// The leaf as the detail text shows it: an image output becomes the parsed
-/// object with `data` swapped for the note.
-export function leafForDetailText(leaf, image) {
-  if (!image) return leaf;
-  return { ...leaf, output: { ...image.parsed, data: imageNote(image) } };
-}
-
-/// Draw (or remove) the output picture just above a detail view's text.
-export function renderDetailImage(pre, image) {
-  let figure = pre.previousElementSibling?.classList.contains("detail-image") ? pre.previousElementSibling : null;
-  if (!image) {
-    figure?.remove();
-    return;
-  }
-  if (!figure) {
-    figure = document.createElement("figure");
-    figure.className = "detail-image";
-    const img = document.createElement("img");
-    img.onerror = () => { figure.hidden = true; };
-    const caption = document.createElement("figcaption");
-    figure.append(img, caption);
-    pre.before(figure);
-  }
-  const img = figure.querySelector("img");
-  if (img.getAttribute("src") !== image.src) {
-    figure.hidden = false;
-    img.setAttribute("src", image.src);
-  }
-  img.alt = t("Tool output image");
-  const caption = image.width && image.height ? `${image.width}×${image.height} · ` : "";
-  figure.querySelector("figcaption").textContent = `${caption}${image.format.toUpperCase()} · ${(image.bytes / 1024).toFixed(1)} KB`;
-}
-
-/// Persist the conversation list, shedding load until it fits.
-///
-/// Only conversations changed since their last save are serialized (see
-/// savedConversations); the index records the sidebar order. setItem throwing
-/// on quota used to propagate out of persistCurrentConversation and skip the
-/// renderHistory() below it -- the sidebar entry vanished and the write never
-/// landed, so a reload came back to an older snapshot.
-///
-/// When the quota is hit, drop inline attachment payloads first (the
-/// transcript text is what the user came back for), then the oldest
-/// conversations, and only give up once a single conversation still will not
-/// fit.
 
 export function setSidebarView(view) {
   const next = SIDEBAR_VIEWS.includes(view) ? view : "rtdl";
@@ -172,6 +85,7 @@ export function closeNodeDetail() {
   const modal = maybe("nodeDetailModal");
   if (!modal || modal.hidden) return;
   modal.hidden = true;
+  renderExecutionDetail(null, "PENDING");
 }
 
 export function openRtdlHistory() {
@@ -188,6 +102,7 @@ export function closeRtdlHistory() {
   const modal = maybe("rtdlHistoryModal");
   if (!modal || modal.hidden) return;
   modal.hidden = true;
+  renderHistoryExecutionDetail(null, "PENDING");
   maybe("openRtdlHistory")?.focus();
 }
 
@@ -274,16 +189,6 @@ export function renderPlan() {
     renderSavedPlans();
   }
   pruneTreeObservers();
-  const newest = displayRecord;
-  // While the node-detail popup is open, keep showing the node the user clicked
-  // instead of letting the executor poll overwrite it every couple of seconds.
-  if (!maybe("nodeDetailModal")?.hidden) return;
-  if (!newest) return renderExecutionDetail(null, "PENDING");
-  const maps = buildResultMaps(newest);
-  const runningIndex = pickRunningIndex(newest.plan, maps.byIndex);
-  const activeNode = newest.plan.nodes.find((node) => Number(node.index) === Number(runningIndex))
-    || newest.plan.nodes.find((node) => node.call) || newest.plan.nodes[0];
-  renderExecutionDetail(activeNode, aggregateNodeStatus(activeNode, newest.plan, maps, runningIndex), resultForNode(activeNode, maps));
 }
 
 export function normalizedPlanRecords() {
@@ -1342,11 +1247,6 @@ export function compactProvider(call) {
   return provider || tail || "call";
 }
 
-export function formatArgs(value) {
-  if (typeof value === "string") return value;
-  return JSON.stringify(value || {}, null, 2);
-}
-
 /// Per-render memo for aggregateNodeStatus, keyed by the result maps object
 /// (buildResultMaps() returns a fresh one per render). The tree draws every
 /// node and each one recursed through its whole subtree with a linear child
@@ -1802,7 +1702,7 @@ export function renderExecutionDetail(node, status, nodeState = null) {
     $("activeProvider").textContent = "-";
     $("activeStarted").textContent = "-";
     $("activeDuration").textContent = "-";
-    renderDetailImage($("activeArgs"), null);
+    clearDetail($("activeArgs"));
     $("activeArgs").textContent = t("Select an RTDL node to inspect its arguments and result.");
     return;
   }
@@ -1814,9 +1714,8 @@ export function renderExecutionDetail(node, status, nodeState = null) {
 
 export function renderDetailArgs(pre, node, status, nodeState) {
   const leaf = node?.call ? leafResultForDisplay(nodeState?.leafResult) : null;
-  const image = leafOutputImage(leaf);
-  renderDetailImage(pre, image);
-  pre.textContent = formatArgs(detailPayload(node, status, nodeState, leafForDetailText(leaf, image)));
+  pre.removeAttribute("data-i18n");
+  renderDetailJson(pre, detailPayload(node, status, nodeState, leaf));
 }
 
 export function renderHistoryExecutionDetail(node, status, nodeState = null) {
@@ -1829,7 +1728,8 @@ export function renderHistoryExecutionDetail(node, status, nodeState = null) {
     $("historyActiveProvider").textContent = "-";
     $("historyActiveStarted").textContent = "-";
     $("historyActiveDuration").textContent = "-";
-    renderDetailImage($("historyActiveArgs"), null);
+    clearDetail($("historyActiveArgs"));
+    $("historyActiveArgs").dataset.i18n = "Select an RTDL node to inspect its arguments and result.";
     $("historyActiveArgs").textContent = t("Select an RTDL node to inspect its arguments and result.");
     return;
   }
@@ -2046,18 +1946,18 @@ export function showCallDetails(context) {
   const result = context.node && record ? resultForNode(context.node, buildResultMaps(record)) : null;
   detailSelections.call = result?.leafResult ? { context, leaf: result.leafResult } : null;
   const leaf = leafResultForDisplay(result?.leafResult);
-  const image = leafOutputImage(leaf);
-  payload.textContent = JSON.stringify({
-    call: context.node?.call || context.op || null,
-    result: result ? { ...result, leafResult: leafForDetailText(leaf, image) ?? result.leafResult } : null,
-    plan: context.plan?.planId || null,
-  }, null, 2);
   root.append(fields, source, payload);
-  renderDetailImage(payload, image);
+  renderDetailJson(payload, {
+    call: context.node?.call || context.op || null,
+    result: result ? { ...result, leafResult: leaf ?? result.leafResult } : null,
+    plan: context.plan?.planId || null,
+  });
   const modal = $("callDetailModal");
   if (modal && !modal.open) {
     if (typeof modal.showModal === "function") modal.showModal();
     else modal.setAttribute("open", "");
+    // A closed native dialog has no layout, so reset the previous scroll after opening.
+    root.scrollTop = 0;
   }
 }
 

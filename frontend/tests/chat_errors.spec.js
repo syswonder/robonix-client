@@ -1014,3 +1014,46 @@ test('task reason keeps its HTTP status when switching languages', async ({ page
   await page.evaluate(() => window.RobonixI18N.setLang('en'));
   await expect(page.locator('#messages')).toContainText('Task failed: VLM upstream service error (HTTP 503)');
 });
+
+test('camera results remain visible once across node and batch events, with a keyboard dismissible preview', async ({ page }) => {
+  await prepareChat(page);
+  await page.evaluate(() => {
+    const c = document.createElement("canvas");
+    c.width = 640; c.height = 480;
+    const ctx = c.getContext("2d");
+    ctx.fillStyle = "#3f67a5"; ctx.fillRect(0, 0, 640, 480);
+    ctx.fillStyle = "white"; ctx.font = "48px sans-serif"; ctx.fillText("Camera 01", 150, 220);
+    const data = c.toDataURL().split(",")[1];
+    state.messages = [{ role: "user", text: "看一下相机", id: "ask" }];
+    const result = { planId:"p1", nodeIndex:1, state:"SUCCEEDED", leafResult:{
+      name:"camera.snapshot", callId:"c1", success:true, output: JSON.stringify({ payload: { data } }),
+    }};
+    handlePilotEvent({ kind:"node_state", nodeState:result });
+    handlePilotEvent({ kind:"batch_result", batchResult:{ planId:"p1", results:[result] } });
+    handlePilotEvent({ kind:"final_text", finalText:"已获取画面。" });
+  });
+  const thumb = page.locator("#messages .call-preview button");
+  await expect(thumb).toHaveCount(1);
+  await expect(thumb.locator("img")).toHaveJSProperty("naturalWidth", 640);
+  await expect(page.locator("#messages")).toContainText("已获取画面。");
+  await expect(page.locator("#messages")).not.toContainText("iVBOR");
+  await thumb.click();
+  await expect(page.locator("dialog.chat-image-dialog img")).toHaveJSProperty("naturalWidth", 640);
+  await page.keyboard.press("Escape");
+  await expect(page.locator("dialog.chat-image-dialog")).toHaveCount(0);
+
+  const id = await page.evaluate(() => {
+    rememberLastSession(state.sessionId);
+    persistCurrentConversation();
+    return state.sessionId;
+  });
+  await page.reload();
+  await expect(thumb.locator("img")).toHaveJSProperty("naturalWidth", 640);
+  await page.evaluate(() => newSession());
+  await expect(thumb).toHaveCount(0);
+  await page.evaluate(id => openConversation(id), id);
+  await expect(thumb.locator("img")).toHaveJSProperty("naturalWidth", 640);
+  if (process.env.CAMERA_SHOTS) {
+    await page.screenshot({path: process.env.CAMERA_SHOTS + "/" + test.info().project.name + ".png"});
+  }
+});

@@ -96,11 +96,12 @@ function navigateStudioFrame(url, version, onFail) {
   clearTimeout(studioFrameFailTimer);
   frame.onload = () => {
     clearStudioFrameLoad();
+    $("studioLinkNotice").hidden = true;
     syncStudioFrameLang();
   };
   frame.onerror = clearStudioFrameLoad;
   $("studioLoadingScrim").hidden = false;
-  studioFrameTimer = setTimeout(clearStudioFrameLoad, 1500);
+  studioFrameTimer = setTimeout(() => { $("studioLoadingScrim").hidden = true; }, 1500);
   // Cross-origin error pages also fire load, so this timer only reminds the
   // operator when nothing rendered at all; it never switches routes.
   if (onFail && url !== "about:blank") studioFrameFailTimer = setTimeout(onFail, 8000);
@@ -502,6 +503,11 @@ function switchStudioService(key) {
   if (!currentService) return;
   studioRouteControls(currentService);
   const notice = $("studioLinkNotice");
+  // Repeated directory polls should not dismiss a pending recovery prompt.
+  if (!notice.hidden && currentService.status !== "unavailable"
+      && frame.dataset.studioFrameUrl === studioDirectUrl(currentService)
+      && frame.dataset.studioLinkVersion === String(currentService.version ?? "")
+      && studioRoutePreference(currentService).mode === "direct") return;
   notice.hidden = true;
   $("studioLinkSwitchProxy")?.setAttribute("hidden", "");
   const consoleCard = vp.querySelector(".studio-hub-launch-card");
@@ -706,17 +712,17 @@ function showStudioDirectFailure(service) {
     swap.type = "button";
     swap.id = "studioLinkSwitchProxy";
     swap.className = "studio-action-btn";
-    swap.addEventListener("click", () => {
-      try {
-        const saved = JSON.parse(localStorage.getItem("robonix.studio.routes.v1") || "{}");
-        saved[studioRouteIdentity(service)] = { mode: "proxy" };
-        localStorage.setItem("robonix.studio.routes.v1",
-          JSON.stringify(Object.fromEntries(Object.entries(saved).slice(-100))));
-      } catch (_) {}
-      switchStudioService(studioServiceKey(service));
-    });
     notice.appendChild(swap);
   }
+  swap.onclick = () => {
+    try {
+      const saved = JSON.parse(localStorage.getItem("robonix.studio.routes.v1") || "{}");
+      saved[studioRouteIdentity(service)] = { mode: "proxy" };
+      localStorage.setItem("robonix.studio.routes.v1",
+        JSON.stringify(Object.fromEntries(Object.entries(saved).slice(-100))));
+    } catch (_) {}
+    switchStudioService(studioServiceKey(service));
+  };
   swap.textContent = t("Switch to proxy");
   swap.hidden = false;
   notice.hidden = false;

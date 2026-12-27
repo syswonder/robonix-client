@@ -1,3 +1,4 @@
+import { previewButton, resultImages } from "./previews.js";
 import { handleVoiceEvent, promptBridgeTakeover, stopActiveVoiceSession, syncVoiceControls } from "../audio/audio.js";
 import { handlePilotMeta, openModelSwitcher, quickTurnOffThinkingAndRetry } from "./agent_controls.js";
 import { capabilityLabel, openRtdlHistory, planCalls, refreshActivePlans, renderPlan, snapshotHasActiveTasks, taskIsActive } from "./rtdl.js";
@@ -296,7 +297,7 @@ function insertTurnActivity(text, i18nKey = "", i18nParams = null, extra = {}) {
   const lastUserIdx = lastUserMessageIndex();
   const insertAt = findTurnInsertIndex();
   const previous = insertAt > lastUserIdx + 1 ? state.messages[insertAt - 1] : null;
-  if (previous?.role === "status" && !previous.transient && previous.text === clean) {
+  if (!extra.previewKey && previous?.role === "status" && !previous.transient && previous.text === clean) {
     return previous.id;
   }
   const id = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
@@ -307,7 +308,7 @@ function insertTurnActivity(text, i18nKey = "", i18nParams = null, extra = {}) {
     role: "status",
     text: clean,
     meta: "",
-    attachments: [],
+    attachments: extra.attachments || [],
     statusKind: extra.statusKind || "activity",
     ...(i18nKey ? { i18nKey, i18nParams } : {}),
   });
@@ -694,6 +695,22 @@ function taskStateFailureReason(taskState) {
   return null;
 }
 
+// The same execution can arrive through both node_state and batch_result.
+// Keep its thumbnail outside the collapsed activity list, ahead of the reply.
+function recordCallImages(result, planId) {
+  const leaf = result?.leafResult;
+  if (!leaf?.output) return;
+  const key = JSON.stringify([planId || result.planId || state.plan?.planId, leaf.callId || result.nodeIndex]);
+  if (state.messages.some((m) => m.previewKey === key)) return;
+  const images = resultImages(leaf.output);
+  if (!images.length) return;
+  const name = leaf.name || leaf.contractId || t("Preview image");
+  insertTurnActivity(name, "", null, {
+    statusKind: "preview", previewKey: key,
+    attachments: images.map((dataUrl) => ({ name, dataUrl })),
+  });
+}
+
 export function handlePilotEvent(event, options = {}) {
   const source = options?.source || "task";
   if (event.kind === "text_chunk" && event.textChunk) {
@@ -723,6 +740,7 @@ export function handlePilotEvent(event, options = {}) {
     // ever received on each save.
     if (state.batches.length > MAX_LIVE_BATCHES) state.batches.length = MAX_LIVE_BATCHES;
     (event.batchResult.results || []).forEach((result) => {
+      recordCallImages(result, event.batchResult.planId);
       if (Number.isFinite(Number(result.nodeIndex))) state.nodeStates[String(result.nodeIndex)] = result;
     });
     updatePlanRecordResult(event.batchResult.planId, (record) => {
@@ -768,6 +786,7 @@ export function handlePilotEvent(event, options = {}) {
     const info = nodeFailureDetail(event.nodeState);
     addTimeline(isFailure ? "error" : "status", info.text);
     if (!isAbortedNode) {
+      recordCallImages(event.nodeState, nodePlanId);
       if (isActionableNodeFailure(event.nodeState, info)) {
         const failKey = `fail:${nodePlanId}:${event.nodeState.nodeIndex ?? info.label}`;
         if (!recordedStepKeys.has(failKey)) {
@@ -1264,7 +1283,7 @@ export function appendAgentMarkdown(el, message) {
 export function isActivityMessage(message) {
   if (message.role !== "status") return false;
   const kind = message.statusKind || (message.planRound != null ? "plan" : "activity");
-  return kind !== "milestone";
+  return kind !== "milestone" && kind !== "preview";
 }
 
 export function activityTime(message) {
@@ -1441,6 +1460,7 @@ export function renderMessageElement(message) {
   const el = document.createElement("div");
   el.className = `message ${message.role}`;
   el.dataset.messageId = message.id;
+  if (message.previewKey) el.classList.add("call-preview");
   // Legacy status rows carried meta="status"; the label is noise and the role
   // is already obvious from the styling. Agent messages show their identity
   // in .assistant-header (single logo + "Robonix") so omit .meta to avoid duplication.
@@ -1576,7 +1596,8 @@ export function renderMessageElement(message) {
         }).catch(() => {});
       }
       img.alt = item.name || t("attachment");
-      images.appendChild(img);
+      img.onerror = () => { img.parentElement?.remove(); };
+      images.appendChild(previewButton(img));
     });
     el.appendChild(images);
   }

@@ -419,6 +419,7 @@
     "Plan ownership is known; tree details have not been received or are no longer saved.": "已确认计划归属，树详情尚未收到或已不在本地记录中。",
     "This task has not produced an RTDL plan.": "此任务尚未产生 RTDL 计划。",
     "Robot-wide active plans": "机器人全部活动计划",
+    "Preview image": "预览图片",
     "Close": "关闭",
     "task": "任务",
     "Plans without task information": "未关联任务的计划",

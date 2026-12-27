@@ -854,8 +854,7 @@ async def _modules_loop(
     retry_seconds = 1.0
     while True:
         try:
-            await _put_source(queue, "modules", "ready")
-            retry_seconds = 1.0
+            ready = False
             while True:
                 async with capability_endpoint(settings.atlas_endpoint, CONTRACT_VITALS_MODULES_GET) as endpoint:
                     response = await _unary_unary(
@@ -870,6 +869,10 @@ async def _modules_loop(
                         "data": module_snapshot_to_dict(response.snapshot),
                     }
                 )
+                if not ready:
+                    await _put_source(queue, "modules", "ready")
+                    retry_seconds = 1.0
+                    ready = True
                 await asyncio.sleep(2.0)
         except asyncio.CancelledError:
             raise

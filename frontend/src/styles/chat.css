@@ -1826,7 +1826,7 @@ h2 {
 
 .execution-table:has(.plan-row) {
   background:
-    linear-gradient(90deg, rgba(42, 58, 66, 0.28) 1px, transparent 1px) 16px 0 / 28px 100% no-repeat;
+    linear-gradient(90deg, var(--line) 1px, transparent 1px) 16px 0 / 28px 100% no-repeat;
 }
 
 .table-head {
@@ -2462,11 +2462,12 @@ body.session-dialog-open {
   min-width: 0;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(300px, 360px);
+  grid-template-columns: minmax(0, 1fr) minmax(340px, 42%);
 }
 
 .history-execution-detail {
   min-width: 0;
+  overflow-wrap: anywhere;
   overflow: auto;
   padding: 16px;
   border-left: 1px solid var(--line);
@@ -2475,10 +2476,6 @@ body.session-dialog-open {
 
 .history-detail-grid {
   grid-template-columns: 1fr;
-}
-
-.history-args {
-  max-height: none;
 }
 
 .plan-record {
@@ -2741,14 +2738,51 @@ body.session-dialog-open {
   font-weight: 600;
 }
 
+/* The detail body owns scrolling. Avoid trapping long JSON in a second viewport. */
 .args {
-  max-height: 96px;
+  min-width: 0;
   margin: 0;
-  overflow: auto;
-  color: var(--text-body);
+  padding: 12px 14px;
+  background: var(--surface-code);
+  border-radius: 0 0 10px 10px;
+  color: var(--code-fg);
   white-space: pre-wrap;
-  word-break: break-word;
-  font: 12px/1.42 var(--mono);
+  overflow-wrap: anywhere;
+  font: 12.5px/1.6 var(--mono);
+}
+
+.args .hl-key { color: var(--hl-key); }
+.args .hl-str { color: var(--hl-str); }
+.args .hl-num { color: var(--hl-num); }
+.args .hl-lit { color: var(--hl-lit); }
+.args .hl-punc { color: var(--hl-punc); }
+
+.detail-tools {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 12px;
+  padding: 6px 10px 6px 14px;
+  background: var(--surface-code);
+  border-bottom: 1px solid var(--line);
+  border-radius: 10px 10px 0 0;
+  font: 12px var(--mono);
+  color: var(--muted);
+}
+
+.detail-tools button {
+  background: var(--surface-hover);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--text);
+  padding: 5px 9px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.detail-tools button:hover {
+  background: var(--accent-active-bg);
+  border-color: var(--accent-active-border);
 }
 
 .right-stack {
@@ -4004,8 +4038,8 @@ body.session-dialog-open {
 
 /* Node detail popup: opened by clicking a node in the execution tree. */
 .node-detail-modal {
-  width: min(92vw, 640px);
-  max-height: min(84vh, 760px);
+  width: min(94vw, 920px);
+  max-height: 90dvh;
   min-width: 0;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
@@ -4021,9 +4055,7 @@ body.session-dialog-open {
   overflow: auto;
   overscroll-behavior: contain;
   padding: 14px 16px 16px;
-  display: grid;
-  align-content: start;
-  gap: 10px;
+  overflow-wrap: anywhere;
 }
 
 .node-detail-modal-body .detail-grid {
@@ -4031,9 +4063,14 @@ body.session-dialog-open {
   margin-bottom: 0;
 }
 
-.node-detail-modal-body .args {
-  max-height: 52vh;
+.detail-images {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: 10px;
+  margin-top: 12px;
 }
+
+.detail-image img[hidden] { display: none; }
 
 /* A tool output that is an image (camera snapshot), drawn above its JSON. */
 .detail-image {
@@ -4046,7 +4083,7 @@ body.session-dialog-open {
 .detail-image img {
   display: block;
   max-width: 100%;
-  max-height: 40vh;
+  max-height: 30dvh;
   object-fit: contain;
   border: 1px solid var(--line);
   border-radius: 6px;
@@ -4197,12 +4234,6 @@ body.session-dialog-open {
 .call-detail-body p {
   color: var(--muted);
   font-size: 12px;
-}
-
-.call-detail-body .args {
-  max-height: none;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 
 #openActiveRtdl {
@@ -4717,8 +4748,21 @@ body.session-dialog-open {
     grid-template-rows: minmax(0, 1fr) auto;
   }
 
+  .history-plan-tree .bt-tree-viewport {
+    height: 25dvh;
+    min-height: 140px;
+  }
+
+  .history-execution-detail .history-detail-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .history-execution-detail .detail-image img {
+    max-height: 15dvh;
+  }
+
   .history-execution-detail {
-    max-height: 34vh;
+    max-height: 55dvh;
     border-top: 1px solid var(--line);
     border-left: 0;
   }
@@ -5773,4 +5817,55 @@ body.session-dialog-open {
     flex-direction: column;
     align-items: flex-start;
   }
+}
+
+.message.status.call-preview {
+  width: fit-content;
+  align-self: flex-start;
+  text-transform: none;
+  white-space: normal;
+  background: var(--bg-2);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  color: var(--text-secondary);
+  font: 12px/1.5 var(--mono);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.chat-preview {
+  display: block;
+  padding: 0;
+  background: var(--panel);
+  border: 0;
+  border-radius: 7px;
+  cursor: zoom-in;
+}
+
+.chat-preview img { display: block; }
+.chat-preview:is(:focus-visible, :hover) { outline: 2px solid var(--accent); }
+.chat-image-dialog {
+  position: fixed;
+  margin: auto;
+  padding: 0;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: var(--shadow-modal);
+}
+.chat-image-dialog::backdrop { background: var(--scrim-heavy); }
+.chat-image-dialog img { display: block; min-width: 90px; min-height: 70px; max-width: 92vw; max-height: 86dvh; object-fit: contain; }
+.chat-image-dialog button {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  height: 34px;
+  width: 34px;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  cursor: pointer;
+  font-size: 22px;
 }
