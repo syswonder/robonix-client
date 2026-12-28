@@ -75,7 +75,7 @@ function loadStorageModule() {
     sandboxGlobal.crypto,
     sandboxGlobal.console,
   );
-  return { mod: mod.exports, localStorage };
+  return { mod: mod.exports, localStorage, sessionStorage };
 }
 
 function sampleChat(id, title, text) {
@@ -94,7 +94,7 @@ function sampleChat(id, title, text) {
 }
 
 test("Keystone OFF preserves legacy unscoped storage while Keystone ON strictly isolates users", () => {
-  const { mod, localStorage } = loadStorageModule();
+  const { mod, localStorage, sessionStorage } = loadStorageModule();
   const stateMod = (() => {
     const entry = path.resolve(__dirname, "../src/client/core/state.js");
     // Re-read keys via exported functions on storage module.
@@ -160,9 +160,13 @@ test("Keystone OFF preserves legacy unscoped storage while Keystone ON strictly 
   assert.equal(anonLoaded[0].id, "c-anon");
 
   // Last session IDs are independently tracked per user
+  localStorage.setItem(aliceKeys.lastSessionKey, "legacy-alice");
+  localStorage.setItem(bobKeys.lastSessionKey, "legacy-bob");
   stateMod.rememberLastSession("c-alice", aliceAccount);
   stateMod.rememberLastSession("c-bob", bobAccount);
   stateMod.rememberLastSession("c-locked", lockedAccount);
-  assert.equal(localStorage.getItem(aliceKeys.lastSessionKey), "c-alice");
-  assert.equal(localStorage.getItem(bobKeys.lastSessionKey), "c-bob");
+  assert.equal(sessionStorage.getItem(aliceKeys.lastSessionKey), "c-alice");
+  assert.equal(sessionStorage.getItem(bobKeys.lastSessionKey), "c-bob");
+  assert.equal(localStorage.getItem(aliceKeys.lastSessionKey), null);
+  assert.equal(localStorage.getItem(bobKeys.lastSessionKey), null);
 });
