@@ -367,7 +367,7 @@ test("chat markdown, cockpit canvases, vitals 3D viewport, and settings render c
     };
     localStorage.setItem("robonix.conversations.index", JSON.stringify([conv.id]));
     localStorage.setItem(`robonix.conversation.${conv.id}`, JSON.stringify(conv));
-    localStorage.setItem("robonix.lastSessionId", conv.id);
+    sessionStorage.setItem("robonix.lastSessionId", conv.id);
 
     const NativeWebSocket = window.WebSocket;
     class VitalsSocketStub extends EventTarget {

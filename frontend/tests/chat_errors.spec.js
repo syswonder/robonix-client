@@ -1057,3 +1057,30 @@ test('camera results remain visible once across node and batch events, with a ke
     await page.screenshot({path: process.env.CAMERA_SHOTS + "/" + test.info().project.name + ".png"});
   }
 });
+
+test('a new tab starts independently while reload and history preserve the selected chat', async ({ page, context }) => {
+  await context.route('**/api/**', route => route.fulfill({
+    json: route.request().url().includes('/api/defaults') ? {} : { ok: true, settings: {} },
+  }));
+  await page.goto('/#chat');
+  await page.waitForFunction(() => state.activePage === 'chat');
+  await page.evaluate(() => {
+    const chat = {
+      id: 'previous-robot-task', title: 'Previous task', createdAt: Date.now(), updatedAt: Date.now(),
+      messages: [{ id: 'm1', role: 'user', text: 'Original message' }],
+    };
+    localStorage.setItem('robonix.conversations.index', JSON.stringify([chat.id]));
+    localStorage.setItem('robonix.conversation.' + chat.id, JSON.stringify(chat));
+    sessionStorage.setItem('robonix.lastSessionId', chat.id);
+  });
+  await page.reload();
+  await page.waitForFunction(() => state.sessionId === 'previous-robot-task');
+  // A legacy tab may still write this shared pointer.
+  await page.evaluate(() => localStorage.setItem('robonix.lastSessionId', 'previous-robot-task'));
+  const other = await context.newPage();
+  await other.goto('/#chat');
+  await other.waitForFunction(() => state.history.some(c => c.id === 'previous-robot-task'));
+  expect(await other.evaluate(() => state.sessionId)).not.toBe('previous-robot-task');
+  await other.getByText('Previous task', { exact: true }).first().evaluate(el => el.click());
+  await expect.poll(() => other.evaluate(() => state.sessionId)).toBe('previous-robot-task');
+});

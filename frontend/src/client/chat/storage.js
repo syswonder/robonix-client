@@ -460,8 +460,9 @@ export function saveConversations(account = state.account) {
 export function rememberLastSession(sessionId, account = state.account) {
   const keys = conversationStorageKeys(account);
   if (!keys) return;
-  if (sessionId) localStorage.setItem(keys.lastSessionKey, sessionId);
-  else localStorage.removeItem(keys.lastSessionKey);
+  if (sessionId) sessionStorage.setItem(keys.lastSessionKey, sessionId);
+  else sessionStorage.removeItem(keys.lastSessionKey);
+  localStorage.removeItem(keys.lastSessionKey);
 }
 
 /// Reopen the conversation that was last on screen. Only restores one whose
@@ -470,7 +471,7 @@ export function rememberLastSession(sessionId, account = state.account) {
 export function restoreLastSession(sessionId = "", account = state.account) {
   const keys = conversationStorageKeys(account);
   if (!keys) return false;
-  const lastId = sessionId || localStorage.getItem(keys.lastSessionKey) || "";
+  const lastId = sessionId || sessionStorage.getItem(keys.lastSessionKey) || "";
   if (!lastId) return false;
   const conversation = state.history.find((item) => item.id === lastId);
   if (!conversation) return false;
