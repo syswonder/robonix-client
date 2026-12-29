@@ -626,6 +626,25 @@ h2 {
   padding-bottom: 2px;
 }
 
+.message.agent.is-continuation {
+  position: relative;
+  padding-top: 2px;
+  gap: 4px;
+}
+
+.assistant-header.continuation-header {
+  padding-left: 30px;
+  padding-bottom: 0;
+}
+
+.message.agent.is-continuation > .assistant-time.continuation-time {
+  position: absolute;
+  top: -13px;
+  right: 4px;
+  line-height: 1.2;
+  pointer-events: none;
+}
+
 .assistant-avatar {
   width: 22px;
   height: 22px;

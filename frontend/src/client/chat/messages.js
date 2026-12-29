@@ -196,6 +196,14 @@ const TRANSIENT_PILOT_STATUSES = new Set([
   "VLM response delayed; retrying once",
 ]);
 
+// Transient Pilot notices that explicitly mark a narration/round boundary
+// (see Pilot planner.rs). Other transient notices (e.g. "Thinking...") keep
+// an in-progress streamed reply intact if they land between chunks.
+const ROUND_BOUNDARY_TRANSIENT_STATUSES = new Set([
+  "Plan control accepted",
+  "Waiting for in-flight work",
+]);
+
 function isTransientPilotStatus(raw) {
   const clean = String(raw || "").trim();
   if (!clean) return false;
@@ -232,6 +240,9 @@ function upsertTransientStatus(text, i18nKey = "", i18nParams = null, extra = {}
   if (!clean) return null;
   if ((state.busy || state.taskRunning) && !state.stopInFlight) {
     state.turnReplied = false;
+  }
+  if (ROUND_BOUNDARY_TRANSIENT_STATUSES.has(String(i18nKey || clean).trim())) {
+    state.activeAgentId = null;
   }
   const lastUserIdx = lastUserMessageIndex();
   const payloadFields = {
@@ -271,45 +282,40 @@ function upsertTransientStatus(text, i18nKey = "", i18nParams = null, extra = {}
     state.messages.splice(existingIdx, 1);
   }
   const id = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-  const insertAt = findTurnInsertIndex();
-  state.messages.splice(insertAt, 0, { at: Date.now(), ...payloadFields, id });
+  state.messages.push({ at: Date.now(), ...payloadFields, id });
   scheduleRender("messages");
   return id;
 }
 
-function findTurnInsertIndex() {
-  const lastUserIdx = lastUserMessageIndex();
-  let insertAt = state.messages.length;
-  for (let i = state.messages.length - 1; i > lastUserIdx; i -= 1) {
-    const msg = state.messages[i];
-    if (msg.role !== "agent" && msg.role !== "error") break;
-    insertAt = i;
-  }
-  return insertAt;
-}
-
-/// Insert a permanent execution step for the current turn, keeping it before any
-/// streaming or finalized reply in the turn so activity groups never dangle
-/// underneath Robonix's answer or split an in-progress agent bubble.
+/// Insert a permanent execution step in arrival order so replies and activity
+/// alternate exactly as events arrive. The single exception is the terminal
+/// "Completed in …" row, which attaches to the last activity run instead of
+/// dangling underneath the final reply.
 function insertTurnActivity(text, i18nKey = "", i18nParams = null, extra = {}) {
   const clean = String(text || "").trim();
   if (!clean) return null;
+  const { attachBeforeFinalReply, ...storedExtra } = extra;
   const lastUserIdx = lastUserMessageIndex();
-  const insertAt = findTurnInsertIndex();
+  const lastIdx = state.messages.length - 1;
+  let insertAt = state.messages.length;
+  if (attachBeforeFinalReply && lastIdx > lastUserIdx + 1 && state.messages[lastIdx].role === "agent") {
+    insertAt = lastIdx;
+  }
   const previous = insertAt > lastUserIdx + 1 ? state.messages[insertAt - 1] : null;
-  if (!extra.previewKey && previous?.role === "status" && !previous.transient && previous.text === clean) {
+  if (!storedExtra.previewKey && previous?.role === "status" && !previous.transient && previous.text === clean) {
     return previous.id;
   }
+  state.activeAgentId = null;
   const id = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
   state.messages.splice(insertAt, 0, {
     at: Date.now(),
-    ...extra,
+    ...storedExtra,
     id,
     role: "status",
     text: clean,
     meta: "",
-    attachments: extra.attachments || [],
-    statusKind: extra.statusKind || "activity",
+    attachments: storedExtra.attachments || [],
+    statusKind: storedExtra.statusKind || "activity",
     ...(i18nKey ? { i18nKey, i18nParams } : {}),
   });
   scheduleRender("messages");
@@ -919,7 +925,7 @@ export function handlePilotEvent(event, options = {}) {
         if (!statusMessage && (statusState === 2 || activeTurnSawSteps) && !activeTurnCompletedNoted) {
           activeTurnCompletedNoted = true;
           const elapsed = activeTurnStartedAt ? formatDuration(Date.now() - activeTurnStartedAt) : "";
-          const errExtra = statusState === 2 ? { isError: true } : {};
+          const extra = statusState === 2 ? { isError: true } : { attachBeforeFinalReply: true };
           const turnStart = lastUserMessageIndex() + 1;
           const hasFailureRow = statusState === 2 && (
             [...recordedStepKeys].some((key) => key.startsWith("fail:"))
@@ -927,10 +933,10 @@ export function handlePilotEvent(event, options = {}) {
           );
           if (elapsed) {
             const durationKey = statusState === 1 ? "Completed in {duration}" : "Failed after {duration}";
-            insertTurnActivity(t(durationKey, { duration: elapsed }), durationKey, { duration: elapsed }, errExtra);
+            insertTurnActivity(t(durationKey, { duration: elapsed }), durationKey, { duration: elapsed }, extra);
           } else if (statusState === 1 || !hasFailureRow) {
             const doneKey = statusState === 1 ? "done" : "failed";
-            insertTurnActivity(t(doneKey), doneKey, null, errExtra);
+            insertTurnActivity(t(doneKey), doneKey, null, extra);
           }
         }
       }
@@ -1107,9 +1113,7 @@ export function announcePlan(plan) {
   const round = Number(plan?.round ?? 0);
   if (!Number.isFinite(round)) return;
   const planId = String(plan?.planId || "").trim();
-  const lastUserIdx = lastUserMessageIndex();
-  const insertAt = findTurnInsertIndex();
-  const last = insertAt > lastUserIdx + 1 ? state.messages[insertAt - 1] : null;
+  const last = state.messages[state.messages.length - 1];
   if (last?.role === "status" && last.statusKind === "plan" && (planId ? last.planId === planId : last.planRound === round)) {
     return;
   }
@@ -1149,8 +1153,8 @@ export function announcePlan(plan) {
 export function appendAgent(text) {
   // The reply has begun: activity groups above it should fold immediately.
   state.turnReplied = true;
+  pruneTransientStatuses();
   if (!state.activeAgentId) {
-    pruneTransientStatuses();
     state.activeAgentId = addMessage("agent", "", "Robonix");
   }
   const msg = state.messages.find((item) => item.id === state.activeAgentId);
@@ -1184,10 +1188,18 @@ export function renderStreamingAgent() {
   // Keep the keyed transcript in step so the next renderMessages() does not
   // rebuild a bubble that is already current.
   const block = renderedMessageBlocks.find((item) => item.el === existingEl);
-  if (block) block.key = messageBlockKey({ message: msg }, false);
+  if (block) block.key = messageBlockKey({ message: msg }, false, block.isContinuation);
   if (isNearBottom) {
     root.scrollTop = root.scrollHeight;
   }
+}
+
+function lastTurnAgentMessage() {
+  const boundary = lastUserMessageIndex();
+  for (let i = state.messages.length - 1; i > boundary; i -= 1) {
+    if (state.messages[i].role === "agent") return state.messages[i];
+  }
+  return null;
 }
 
 export function finalizeAgent(text) {
@@ -1199,37 +1211,26 @@ export function finalizeAgent(text) {
   // Covers replies that arrive as one final_text with no streamed chunks.
   state.turnReplied = true;
   pruneTransientStatuses();
-  // Status lines interleaved mid-turn clear `activeAgentId` (addMessage drops it
-  // for every non-agent role), so a FinalText arriving right after a status such
-  // as "Plan control accepted" would open a second bubble for text that was
-  // already streamed. Skip trailing status lines and merge into this turn's last
-  // agent bubble instead; any other role in between (a user message starts a new
-  // turn) means this is genuinely a fresh bubble.
-  let targetId = state.activeAgentId;
-  if (!targetId) {
-    for (let i = state.messages.length - 1; i >= 0; i -= 1) {
-      const message = state.messages[i];
-      if (message.role === "status") continue;
-      if (message.role === "agent") targetId = message.id;
-      break;
-    }
-  }
+  // Merge into the bubble that is still streaming, or into an agent bubble
+  // sitting directly at the tail (e.g. only a pruned transient status came in
+  // between). After durable steps, ignore an exact replay of this turn's most
+  // recent narration (e.g. Pilot's round-limit fallback) so it is not shown or
+  // persisted twice, while any distinct final answer opens a fresh bubble.
+  const last = state.messages[state.messages.length - 1];
+  const targetId = state.activeAgentId || (last?.role === "agent" ? last.id : null);
   const msgIdx = targetId
     ? state.messages.findIndex((item) => item.id === targetId)
     : -1;
   if (msgIdx !== -1) {
     const msg = state.messages[msgIdx];
-    const current = msg.text || "";
-    msg.text = mergeFinalText(current, text);
-    const hasTrailingStatus = state.messages
-      .slice(msgIdx + 1)
-      .some((item) => item.role === "status");
-    if (hasTrailingStatus) {
-      state.messages.splice(msgIdx, 1);
-      state.messages.push(msg);
-    }
+    msg.text = mergeFinalText(msg.text || "", text);
   } else {
-    addMessage("agent", text, "Robonix");
+    const recentAgent = lastTurnAgentMessage();
+    const isExactReplay = Boolean(recentAgent)
+      && String(recentAgent.text || "").trim() === String(text).trim();
+    if (!isExactReplay) {
+      addMessage("agent", text, "Robonix");
+    }
   }
   state.activeAgentId = null;
   renderMessages();
@@ -1243,7 +1244,8 @@ export function mergeFinalText(current, finalText) {
   if (!final) return currentText;
   if (final.includes(currentText)) return final;
   if (currentText.includes(final)) return currentText;
-  return `${currentText}${currentText.endsWith("\n") ? "" : "\n"}${final}`;
+  const sep = currentText.endsWith("\n\n") ? "" : currentText.endsWith("\n") ? "\n" : "\n\n";
+  return `${currentText}${sep}${final}`;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1450,7 +1452,7 @@ export function renderActivityRun(entries, live) {
     : renderActivityGroup(entries, live);
 }
 
-export function renderMessageElement(message) {
+export function renderMessageElement(message, { isContinuation = false } = {}) {
   if (message.role === "status" && message.statusKind === "milestone") {
     const divider = document.createElement("div");
     divider.className = "status-divider";
@@ -1475,30 +1477,40 @@ export function renderMessageElement(message) {
   if (message.role === "agent") {
     const isStreaming = message.id === state.activeAgentId;
     if (isStreaming) el.classList.add("is-streaming");
-    const header = document.createElement("div");
-    header.className = "assistant-header";
-    const avatar = document.createElement("div");
-    avatar.className = "assistant-avatar";
-    avatar.setAttribute("aria-hidden", "true");
-    avatar.innerHTML = robonixMarkSvg(16, 16);
-    const name = document.createElement("span");
-    name.className = "assistant-name";
-    name.textContent = "Robonix";
-    header.append(avatar, name);
-    if (isStreaming) {
-      const streamingPill = document.createElement("span");
-      streamingPill.className = "assistant-streaming-pill";
-      streamingPill.textContent = t("Responding…");
-      header.appendChild(streamingPill);
-    }
+    if (isContinuation) el.classList.add("is-continuation");
     const clock = formatClockTime(message.at);
-    if (clock) {
+    if (!isContinuation || isStreaming) {
+      const header = document.createElement("div");
+      header.className = isContinuation ? "assistant-header continuation-header" : "assistant-header";
+      if (!isContinuation) {
+        const avatar = document.createElement("div");
+        avatar.className = "assistant-avatar";
+        avatar.setAttribute("aria-hidden", "true");
+        avatar.innerHTML = robonixMarkSvg(16, 16);
+        const name = document.createElement("span");
+        name.className = "assistant-name";
+        name.textContent = "Robonix";
+        header.append(avatar, name);
+      }
+      if (isStreaming) {
+        const streamingPill = document.createElement("span");
+        streamingPill.className = "assistant-streaming-pill";
+        streamingPill.textContent = t("Responding…");
+        header.appendChild(streamingPill);
+      }
+      if (clock) {
+        const time = document.createElement("span");
+        time.className = "assistant-time";
+        time.textContent = clock;
+        header.appendChild(time);
+      }
+      el.appendChild(header);
+    } else if (clock) {
       const time = document.createElement("span");
-      time.className = "assistant-time";
+      time.className = "assistant-time continuation-time";
       time.textContent = clock;
-      header.appendChild(time);
+      el.appendChild(time);
     }
-    el.appendChild(header);
 
     const body = document.createElement("div");
     body.className = "agent-markdown-body";
@@ -1610,7 +1622,7 @@ export function renderMessageElement(message) {
 /// changed are rebuilt and the rest stay in place.
 export let renderedMessageBlocks = [];
 
-export function messageBlockKey(block, live) {
+export function messageBlockKey(block, live, isContinuation = false) {
   const lang = window.RobonixI18N?.lang?.() || "";
   if (block.activity) {
     const entries = block.activity;
@@ -1622,7 +1634,7 @@ export function messageBlockKey(block, live) {
   const attachments = (message.attachments || []).map((item) => (item?.dataUrl ? "d" : "k")).join("");
   const detailOpen = message.role === "error" ? expandedErrorDetails.has(message.id) : false;
   const isStreaming = Boolean(message.role === "agent" && message.id === state.activeAgentId);
-  return `m|${lang}|${message.id}|${message.role}|${message.statusKind || ""}|${message.meta || ""}|${message.errorCode || ""}|${Boolean(message.errorDetail)}|${detailOpen}|${isStreaming}|${attachments}|${String(message.text || "").length}|${message.text}`;
+  return `m|${lang}|${message.id}|${message.role}|${isContinuation}|${message.statusKind || ""}|${message.meta || ""}|${message.errorCode || ""}|${Boolean(message.errorDetail)}|${detailOpen}|${isStreaming}|${attachments}|${String(message.text || "").length}|${message.text}`;
 }
 
 export function renderMessages() {
@@ -1675,24 +1687,32 @@ export function renderMessages() {
     return;
   }
 
+  let seenAgentInTurn = false;
   const next = blocks.map((block, index) => {
     const live = Boolean(block.activity)
       && index === blocks.length - 1
       && !state.turnReplied
       && (state.busy || state.taskRunning);
-    const key = messageBlockKey(block, live);
+    let isContinuation = false;
+    if (block.message?.role === "user") {
+      seenAgentInTurn = false;
+    } else if (block.message?.role === "agent") {
+      isContinuation = seenAgentInTurn;
+      seenAgentInTurn = true;
+    }
+    const key = messageBlockKey(block, live, isContinuation);
     const previous = renderedMessageBlocks[index];
     if (previous && previous.key === key) return previous;
     const el = block.activity
       ? renderActivityRun(block.activity, live)
-      : renderMessageElement(block.message);
+      : renderMessageElement(block.message, { isContinuation });
     if (previous) root.replaceChild(el, previous.el);
     else root.appendChild(el);
     if (live) {
       const body = el.querySelector(".activity-body");
       if (body && el.classList.contains("open")) body.scrollTop = body.scrollHeight;
     }
-    return { key, el };
+    return { key, el, isContinuation };
   });
   renderedMessageBlocks.slice(next.length).forEach((item) => item.el.remove());
   renderedMessageBlocks = next;
