@@ -918,8 +918,16 @@ test('multi-round ReAct stream alternates replies and activity in real time orde
         nodeState: { planId: 'react-2', nodeIndex: 0, nodeKindId: 2, nodeKind: 'do', description: '前进一米', state: 'SUCCEEDED', leafResult: { callId: 'react-2:0', name: 'navigate', success: true } },
       });
       await readyForFinal;
+      sendEvent(ws, {
+        kind: 'task_state',
+        sessionId: 's-react',
+        taskState: {
+          taskId: 't-react',
+          status: 'done',
+          tasks: [{ taskId: 't-react', status: 'done', planIds: ['react-1', 'react-2'] }],
+        },
+      });
       sendEvent(ws, { kind: 'final_text', sessionId: 's-react', finalText: '已前进一米，任务完成。' });
-      sendEvent(ws, { kind: 'status', sessionId: 's-react', status: { sessionId: 's-react', state: 1, message: '' } });
       ws.send(JSON.stringify({ type: 'done' }));
       ws.close();
     });
@@ -942,7 +950,8 @@ test('multi-round ReAct stream alternates replies and activity in real time orde
   releaseFinal();
   await expect(page.locator('.message.agent')).toHaveCount(3);
   await expect(page.locator('.message.agent .agent-markdown-body').last()).toContainText('已前进一米，任务完成。');
-  await expect(groups.nth(1)).toContainText('已完成 · 用时');
+  await expect(groups.nth(0)).not.toContainText('已完成 · 用时');
+  await expect(groups.nth(1).locator('.activity-row', { hasText: '已完成 · 用时' })).toHaveCount(1);
 
   // Strict real-time alternation: [user, agent1, activity1, agent2, activity2, agent3].
   const childClasses = await page.locator('#messages').evaluate((root) =>
@@ -979,6 +988,131 @@ test('multi-round ReAct stream alternates replies and activity in real time orde
   await expect(groups.nth(1)).toContainText('已完成：前进一米');
   await expect(page.locator('.activity-line')).toHaveCount(0);
   await expect(page.locator('#messages')).not.toContainText('正在思考');
+});
+
+test('round-limit final_text replay does not duplicate the last narration across reloads', async ({ page }) => {
+  const sendEvent = (ws, event) => ws.send(JSON.stringify({ type: 'pilot_event', event }));
+  await page.routeWebSocket('**/ws/task', ws => {
+    ws.onMessage(raw => {
+      const msg = JSON.parse(raw);
+      ws.send(JSON.stringify({ type: 'accepted', sessionId: 's-cap' }));
+      if (msg.text === 'single-cap') {
+        sendEvent(ws, { kind: 'text_chunk', sessionId: 's-cap', textChunk: 'Checking power.' });
+        sendEvent(ws, {
+          kind: 'plan',
+          sessionId: 's-cap',
+          plan: {
+            planId: 'cap-1',
+            round: 1,
+            rootIndex: 0,
+            nodes: [{ index: 0, kindId: 2, kind: 'do', description: 'Check battery', call: { providerId: 'power', contractId: 'robonix/service/power/status', name: 'status' } }],
+            calls: [],
+          },
+        });
+        sendEvent(ws, { kind: 'final_text', sessionId: 's-cap', finalText: 'Checking power.' });
+      } else if (msg.text === 'two-identical-rounds') {
+        sendEvent(ws, { kind: 'text_chunk', sessionId: 's-cap', textChunk: 'Checking.' });
+        sendEvent(ws, {
+          kind: 'plan',
+          sessionId: 's-cap',
+          plan: {
+            planId: 'cap-2a',
+            round: 1,
+            rootIndex: 0,
+            nodes: [{ index: 0, kindId: 2, kind: 'do', description: 'Check sensor A', call: { providerId: 'diag', contractId: 'robonix/service/diag/a', name: 'a' } }],
+            calls: [],
+          },
+        });
+        sendEvent(ws, {
+          kind: 'node_state',
+          sessionId: 's-cap',
+          nodeState: { planId: 'cap-2a', nodeIndex: 0, nodeKindId: 2, nodeKind: 'do', description: 'Check sensor A', state: 'SUCCEEDED', leafResult: { callId: 'cap-2a:0', name: 'a', success: true } },
+        });
+        sendEvent(ws, { kind: 'text_chunk', sessionId: 's-cap', textChunk: 'Checking.' });
+        sendEvent(ws, {
+          kind: 'plan',
+          sessionId: 's-cap',
+          plan: {
+            planId: 'cap-2b',
+            round: 2,
+            rootIndex: 0,
+            nodes: [{ index: 0, kindId: 2, kind: 'do', description: 'Check sensor B', call: { providerId: 'diag', contractId: 'robonix/service/diag/b', name: 'b' } }],
+            calls: [],
+          },
+        });
+        sendEvent(ws, {
+          kind: 'node_state',
+          sessionId: 's-cap',
+          nodeState: { planId: 'cap-2b', nodeIndex: 0, nodeKindId: 2, nodeKind: 'do', description: 'Check sensor B', state: 'SUCCEEDED', leafResult: { callId: 'cap-2b:0', name: 'b', success: true } },
+        });
+        sendEvent(ws, { kind: 'final_text', sessionId: 's-cap', finalText: 'Checking.' });
+      }
+      ws.send(JSON.stringify({ type: 'done' }));
+      ws.close();
+    });
+  });
+
+  await prepareChat(page);
+  await page.evaluate(() => window.RobonixI18N.setLang('en'));
+
+  // 1) Single-round limit: text_chunk -> plan -> identical final_text keeps 1 copy.
+  await page.fill('#taskInput', 'single-cap');
+  await page.click('#sendButton');
+  await expect(page.locator('.message.agent')).toHaveCount(1);
+  await expect(page.locator('.message.agent .agent-markdown-body')).toHaveText('Checking power.');
+  await expect(page.locator('.activity-line')).toHaveCount(1);
+
+  await page.evaluate(() => {
+    rememberLastSession(state.sessionId);
+    persistCurrentConversation();
+  });
+  await page.reload();
+  await expect(page.locator('.message.agent')).toHaveCount(1);
+  await expect(page.locator('.message.agent .agent-markdown-body')).toHaveText('Checking power.');
+
+  // 2) Two separate rounds saying "Checking." + identical final replay keeps 2 copies (not 3, not 1).
+  await page.click('#newSessionAction');
+  await page.fill('#taskInput', 'two-identical-rounds');
+  await page.click('#sendButton');
+  await expect(page.locator('.message.agent')).toHaveCount(2);
+  await expect(page.locator('.activity-group')).toHaveCount(2);
+  await expect(page.locator('.message.agent .agent-markdown-body').nth(0)).toHaveText('Checking.');
+  await expect(page.locator('.message.agent .agent-markdown-body').nth(1)).toHaveText('Checking.');
+
+  await page.evaluate(() => {
+    rememberLastSession(state.sessionId);
+    persistCurrentConversation();
+  });
+  await page.reload();
+  await expect(page.locator('.message.agent')).toHaveCount(2);
+  await expect(page.locator('.activity-group')).toHaveCount(2);
+  await expect(page.locator('.message.agent .agent-markdown-body').nth(0)).toHaveText('Checking.');
+  await expect(page.locator('.message.agent .agent-markdown-body').nth(1)).toHaveText('Checking.');
+});
+
+test('transient Thinking notice between streamed text chunks keeps a single reply bubble', async ({ page }) => {
+  const sendEvent = (ws, event) => ws.send(JSON.stringify({ type: 'pilot_event', event }));
+  await page.routeWebSocket('**/ws/task', ws => {
+    ws.onMessage(() => {
+      ws.send(JSON.stringify({ type: 'accepted', sessionId: 's-mid-think' }));
+      sendEvent(ws, { kind: 'text_chunk', sessionId: 's-mid-think', textChunk: 'Current ' });
+      sendEvent(ws, { kind: 'status', sessionId: 's-mid-think', status: { sessionId: 's-mid-think', state: 0, message: 'Thinking...' } });
+      sendEvent(ws, { kind: 'text_chunk', sessionId: 's-mid-think', textChunk: 'power' });
+      sendEvent(ws, { kind: 'final_text', sessionId: 's-mid-think', finalText: 'Current power' });
+      ws.send(JSON.stringify({ type: 'done' }));
+      ws.close();
+    });
+  });
+
+  await prepareChat(page);
+  await page.evaluate(() => window.RobonixI18N.setLang('en'));
+  await page.fill('#taskInput', 'stream with thinking');
+  await page.click('#sendButton');
+
+  await expect(page.locator('.message.agent')).toHaveCount(1);
+  await expect(page.locator('.message.agent .agent-markdown-body')).toHaveText('Current power');
+  await expect(page.locator('.activity-line')).toHaveCount(0);
+  await expect(page.locator('.activity-group')).toHaveCount(0);
 });
 
 test('single-item error line shows a single dot and reduced-motion live shimmer text remains legible', async ({ page }) => {

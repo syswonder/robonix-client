@@ -196,6 +196,14 @@ const TRANSIENT_PILOT_STATUSES = new Set([
   "VLM response delayed; retrying once",
 ]);
 
+// Transient Pilot notices that explicitly mark a narration/round boundary
+// (see Pilot planner.rs). Other transient notices (e.g. "Thinking...") keep
+// an in-progress streamed reply intact if they land between chunks.
+const ROUND_BOUNDARY_TRANSIENT_STATUSES = new Set([
+  "Plan control accepted",
+  "Waiting for in-flight work",
+]);
+
 function isTransientPilotStatus(raw) {
   const clean = String(raw || "").trim();
   if (!clean) return false;
@@ -233,8 +241,9 @@ function upsertTransientStatus(text, i18nKey = "", i18nParams = null, extra = {}
   if ((state.busy || state.taskRunning) && !state.stopInFlight) {
     state.turnReplied = false;
   }
-  // A transient notice ends whatever reply bubble was still streaming.
-  state.activeAgentId = null;
+  if (ROUND_BOUNDARY_TRANSIENT_STATUSES.has(String(i18nKey || clean).trim())) {
+    state.activeAgentId = null;
+  }
   const lastUserIdx = lastUserMessageIndex();
   const payloadFields = {
     ...extra,
@@ -1144,8 +1153,8 @@ export function announcePlan(plan) {
 export function appendAgent(text) {
   // The reply has begun: activity groups above it should fold immediately.
   state.turnReplied = true;
+  pruneTransientStatuses();
   if (!state.activeAgentId) {
-    pruneTransientStatuses();
     state.activeAgentId = addMessage("agent", "", "Robonix");
   }
   const msg = state.messages.find((item) => item.id === state.activeAgentId);
@@ -1185,6 +1194,14 @@ export function renderStreamingAgent() {
   }
 }
 
+function lastTurnAgentMessage() {
+  const boundary = lastUserMessageIndex();
+  for (let i = state.messages.length - 1; i > boundary; i -= 1) {
+    if (state.messages[i].role === "agent") return state.messages[i];
+  }
+  return null;
+}
+
 export function finalizeAgent(text) {
   if (!text) {
     state.activeAgentId = null;
@@ -1194,9 +1211,11 @@ export function finalizeAgent(text) {
   // Covers replies that arrive as one final_text with no streamed chunks.
   state.turnReplied = true;
   pruneTransientStatuses();
-  // Merge only into the bubble that is still streaming, or into an agent bubble
+  // Merge into the bubble that is still streaming, or into an agent bubble
   // sitting directly at the tail (e.g. only a pruned transient status came in
-  // between). Any durable step in between starts a new bubble instead.
+  // between). After durable steps, ignore an exact replay of this turn's most
+  // recent narration (e.g. Pilot's round-limit fallback) so it is not shown or
+  // persisted twice, while any distinct final answer opens a fresh bubble.
   const last = state.messages[state.messages.length - 1];
   const targetId = state.activeAgentId || (last?.role === "agent" ? last.id : null);
   const msgIdx = targetId
@@ -1206,7 +1225,12 @@ export function finalizeAgent(text) {
     const msg = state.messages[msgIdx];
     msg.text = mergeFinalText(msg.text || "", text);
   } else {
-    addMessage("agent", text, "Robonix");
+    const recentAgent = lastTurnAgentMessage();
+    const isExactReplay = Boolean(recentAgent)
+      && String(recentAgent.text || "").trim() === String(text).trim();
+    if (!isExactReplay) {
+      addMessage("agent", text, "Robonix");
+    }
   }
   state.activeAgentId = null;
   renderMessages();
