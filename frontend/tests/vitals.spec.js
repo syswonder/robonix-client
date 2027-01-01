@@ -246,6 +246,17 @@ const SOMA_URDF_DESCRIPTION = {
   ],
 };
 
+const PENDING_MODEL = {
+  type: "description",
+  modelPending: true,
+  data: {
+    ...SOMA_URDF_DESCRIPTION,
+    render: { ...SOMA_URDF_DESCRIPTION.render, mode: "procedural" },
+    urdfAssetBaseUrl: "",
+    urdfXml: "",
+  },
+};
+
 const REPLACEMENT_URDF_DESCRIPTION = {
   ...SOMA_URDF_DESCRIPTION,
   urdfAssetBaseUrl: "/api/vitals/urdf-assets/replacement-assets/",
@@ -317,7 +328,10 @@ async function installVitalsSocket(page, description = DESCRIPTION, hardware = H
     const nativeFetch = window.fetch;
     window.fetch = function (request, ...args) {
       const url = request?.url ?? String(request);
-      if (url.includes("/api/vitals/urdf-assets/")) fixture.assetRequests.push(url);
+      if (url.includes("/api/vitals/urdf-assets/")) {
+        fixture.assetRequests.push(url);
+        request.signal?.addEventListener("abort", () => { fixture.assetAborted = true; }, { once: true });
+      }
       return nativeFetch.call(this, request, ...args);
     };
 
@@ -592,6 +606,81 @@ test("renders a disabled actuator yellow without creating an alert", async ({ pa
   expect(visual.maxYellowDominance).toBeGreaterThan(0.1);
 });
 
+test("component status and selection survive the transition from YAML to URDF", async ({ page }) => {
+  await page.route(SOMA_MESH_ROUTE, (route) => route.fulfill(STL_RESPONSE));
+  await openVitals(page, DESCRIPTION, HARDWARE);
+  await page.evaluate((data) => {
+    window.__emitVitals({ type: "description", data, modelPending: true });
+    window.__emitVitals({ type: "source", source: "soma", state: "loading" });
+  }, DESCRIPTION);
+  await page.locator(".vitals-component-row", { hasText: "Battery" }).click();
+  await expect(page.locator("#vitalsInspectorHealth")).toHaveText("warn");
+  await expect(page.locator("#vitalsRenderMode")).toContainText("Still loading model");
+  await emitDescription(page, {
+    ...DESCRIPTION, render: SOMA_URDF_DESCRIPTION.render,
+    urdfAssetBaseUrl: SOMA_MESH_BASE_URL, urdfXml: SOMA_URDF_DESCRIPTION.urdfXml,
+  });
+  await page.evaluate(() => window.__emitVitals({ type: "source", source: "soma", state: "ready" }));
+  await waitForRenderMode(page, "urdf");
+  await expect(page.locator("#vitalsInspectorTitle")).toHaveText("Battery");
+  await expect(page.locator("#vitalsInspectorHealth")).toHaveText("warn");
+  await expect(page.locator("#vitalsRenderMode")).not.toContainText("Still loading model");
+});
+
+test("slow Soma and browser loads keep waiting without restarting the mesh", async ({ page }) => {
+  await page.clock.install();
+  let release;
+  const pending = new Promise((resolve) => { release = resolve; });
+  await page.route(SOMA_MESH_ROUTE, async (route) => {
+    await pending;
+    await route.fulfill(STL_RESPONSE);
+  });
+  const mode = page.locator("#vitalsRenderMode");
+  const soma = (state) => page.evaluate((state) => {
+    window.__emitVitals({ type: "source", source: "soma", state });
+  }, state);
+  try {
+    await openVitals(page, SOMA_URDF_DESCRIPTION, SOMA_URDF_HARDWARE);
+    await expect.poll(async () => (await vitalsFixture(page)).assetRequests.length).toBe(1);
+    await soma("loading");
+    await expect(mode).toContainText("Still loading model");
+    await soma("ready");
+    await expect(mode).not.toContainText("Still loading model");
+    await page.clock.fastForward(16000);
+    await expect(mode).toContainText("Still loading model");
+    await page.clock.fastForward(60000);
+    await expect(mode).toContainText("Still loading model");
+  } finally {
+    release();
+  }
+  await waitForRenderMode(page, "urdf");
+  await expect(mode).not.toContainText("Still loading model");
+  await expectOriginalMesh(page);
+  expect((await vitalsFixture(page)).assetRequests).toHaveLength(1);
+});
+
+test("switching Atlas cancels a pending mesh and clears its loading notice", async ({ page }) => {
+  await page.clock.install();
+  let release;
+  const pending = new Promise((resolve) => { release = resolve; });
+  await page.route(SOMA_MESH_ROUTE, async (route) => {
+    await pending;
+    await route.fulfill(STL_RESPONSE);
+  });
+  try {
+    await openVitals(page, SOMA_URDF_DESCRIPTION, SOMA_URDF_HARDWARE);
+    await expect.poll(async () => (await vitalsFixture(page)).assetRequests.length).toBe(1);
+    await page.clock.fastForward(16000);
+    await expect(page.locator("#vitalsRenderMode")).toContainText("Still loading model");
+    await page.evaluate(() => window.__emitVitals({ type: "accepted", atlasEndpoint: "127.0.0.1:50052" }));
+    await expect.poll(async () => (await vitalsFixture(page)).assetAborted).toBe(true);
+    await expect(page.locator("#vitalsRenderMode")).not.toContainText("Still loading model");
+    expect((await modelStats(page)).source).not.toBe("soma:urdf");
+  } finally {
+    release();
+  }
+});
+
 test("retries a relative Soma URDF mesh after a 404 without another description", async ({ page }) => {
   let assetRequests = 0;
   await page.route(SOMA_MESH_ROUTE, (route) => {
@@ -649,6 +738,8 @@ test("keeps a loaded mesh through a failed Soma replacement and reconnect", asyn
   await expect(page.locator("#vitalsRobotName")).toHaveText(SOMA_URDF_DESCRIPTION.displayName);
   await expectOriginalMesh(page);
 
+  await page.evaluate((event) => window.__emitVitals(event), PENDING_MODEL);
+  await expectOriginalMesh(page);
   await emitDescription(page, {
     ...SOMA_URDF_DESCRIPTION,
     urdfAssetBaseUrl: "",
@@ -686,8 +777,11 @@ test("only retries an exhausted Soma mesh again on explicit refresh", async ({ p
   expect(afterReconnect.assetRequests).toHaveLength(2);
 
   meshAvailable = true;
+  await page.evaluate((event) => { window.__vitalsFixture.nextDescription = event; }, PENDING_MODEL);
   await page.locator("#vitalsReconnect").click();
-  await expect.poll(async () => (await vitalsFixture(page)).subscriptions[2]?.refreshModel).toBe(true);
+  await expect.poll(async () => (await vitalsFixture(page)).descriptions[2]?.modelPending).toBe(true);
+  expect((await vitalsFixture(page)).subscriptions[2].refreshModel).toBe(true);
+  await emitDescription(page, SOMA_URDF_DESCRIPTION);
   await waitForRenderMode(page, "urdf");
   await expectOriginalMesh(page);
   expect((await vitalsFixture(page)).assetRequests).toHaveLength(3);

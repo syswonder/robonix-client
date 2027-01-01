@@ -35,7 +35,7 @@ const HEALTH_COLORS = {
 };
 // Redraw rate of the selection pulse; see RobotViewport.setActive.
 const PULSE_FPS = 15;
-const MODEL_LOAD_TIMEOUT_MS = 15000;
+const MODEL_SLOW_NOTICE_MS = 15000;
 const MODEL_RETRY_DELAY_MS = 1000;
 
 function isLightTheme() {
@@ -400,9 +400,10 @@ function clampDimension(value, fallback, minimum, maximum) {
 }
 
 class RobotViewport {
-  constructor(container, onSelect) {
+  constructor(container, onSelect, onSlowLoad) {
     this.container = container;
     this.onSelect = onSelect;
+    this.onSlowLoad = onSlowLoad;
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x0c0d14);
     this.scene.fog = new THREE.Fog(0x0c0d14, 5.5, 12);
@@ -617,9 +618,13 @@ class RobotViewport {
     return { source: "", meshCount: 0, linkCount: 0, jointCount: 0, mappedComponents: 0, fallbackReason: "" };
   }
 
-  resetModel() {
+  cancelModelLoad() {
     this.modelLoad?.controller.abort();
     this.modelLoad = null;
+  }
+
+  resetModel() {
+    this.cancelModelLoad();
     this.modelKey = null;
     this.failedModelKey = null;
     this.modelMode = "procedural";
@@ -701,26 +706,23 @@ class RobotViewport {
     for (let attempt = 0; ; attempt += 1) {
       if (signal.aborted) throw signal.reason;
       const manager = new THREE.LoadingManager();
-      let timer;
       let onAbort;
       let abandoned = false;
       try {
-        const deadline = new Promise((_resolve, reject) => {
+        const cancelled = new Promise((_resolve, reject) => {
           onAbort = () => reject(signal.reason);
           signal.addEventListener("abort", onAbort, { once: true });
-          timer = setTimeout(() => reject(new Error("model load timed out")), MODEL_LOAD_TIMEOUT_MS);
         });
         const pending = load(manager).then((model) => {
           if (abandoned) this.disposeModel(model);
           return model;
         });
-        return await Promise.race([pending, deadline]);
+        return await Promise.race([pending, cancelled]);
       } catch (error) {
         abandoned = true;
         manager.abort();
         if (signal.aborted || attempt === 1) throw error;
       } finally {
-        clearTimeout(timer);
         signal.removeEventListener("abort", onAbort);
       }
       await new Promise((resolve) => setTimeout(resolve, MODEL_RETRY_DELAY_MS));
@@ -739,8 +741,7 @@ class RobotViewport {
       description.urdfAssetBaseUrl, description.urdfWarning,
     ]);
     if (this.modelLoad?.key === key) return this.modelLoad.promise;
-    this.modelLoad?.controller.abort();
-    this.modelLoad = null;
+    this.cancelModelLoad();
     if (key === this.modelKey && !(retry && key === this.failedModelKey)) {
       if (key !== this.failedModelKey) this.modelStats.fallbackReason = "";
       return Promise.resolve(this.modelMode);
@@ -748,10 +749,16 @@ class RobotViewport {
     if (!retry && key === this.failedModelKey) return Promise.resolve(this.modelMode);
 
     const controller = new AbortController();
+    const notice = setTimeout(() => {
+      if (this.modelLoad?.controller !== controller) return;
+      this.modelLoad.slow = true;
+      this.onSlowLoad();
+    }, MODEL_SLOW_NOTICE_MS);
     const promise = this.replaceModel(description, key, controller.signal).finally(() => {
+      clearTimeout(notice);
       if (this.modelLoad?.controller === controller) this.modelLoad = null;
     });
-    this.modelLoad = { key, controller, promise };
+    this.modelLoad = { key, controller, promise, slow: false };
     return promise;
   }
 
@@ -1337,6 +1344,7 @@ class RobotViewport {
   }
 
   dispose() {
+    this.cancelModelLoad();
     if (this.onThemeChange) window.removeEventListener("robonix:theme", this.onThemeChange);
     this.resizeObserver?.disconnect?.();
     this.disposeSelectionHelper();
@@ -1429,7 +1437,9 @@ class VitalsDashboard {
 
   createViewport() {
     try {
-      this.viewport = new RobotViewport(byId("vitalsCanvas"), (componentId) => this.selectComponent(componentId));
+      this.viewport = new RobotViewport(
+        byId("vitalsCanvas"), (componentId) => this.selectComponent(componentId), () => this.renderStage(),
+      );
     } catch (error) {
       const fallback = document.createElement("div");
       fallback.className = "vitals-empty vitals-canvas-fallback";
@@ -1450,6 +1460,7 @@ class VitalsDashboard {
   }
 
   disconnect() {
+    this.viewport?.cancelModelLoad();
     if (this.reconnectTimer) window.clearTimeout(this.reconnectTimer);
     this.reconnectTimer = 0;
     const socket = this.socket;
@@ -1464,10 +1475,12 @@ class VitalsDashboard {
     const oldSocket = this.socket;
     this.socket = null;
     oldSocket?.close(1000, "Vitals reconnect");
+    if (refreshModel) this.viewport?.cancelModelLoad();
     this.sources.delete("client");
     this.sources.forEach((_value, key) => this.sources.set(key, { state: "connecting", error: "" }));
     byId("vitalsReconnect")?.classList.add("busy");
     this.renderSources();
+    this.renderStage();
 
     this.retryModelOnDescription = refreshModel;
     const socket = new WebSocket(this.websocketUrl("/ws/vitals"));
@@ -1542,7 +1555,14 @@ class VitalsDashboard {
       this.description = description;
       this.descriptionProvisional = Boolean(event.provisional);
       if (!this.selectedComponent()) this.selectedComponentId = "body";
-      const retry = !event.provisional && this.retryModelOnDescription;
+      // YAML is authoritative for health. Keep the current scene across
+      // reconnects and reserve any explicit retry for the geometry response.
+      if (event.modelPending && (this.viewport?.modelMode !== "procedural" ||
+          this.viewport?.modelLoad || this.viewport?.failedModelKey)) {
+        this.renderDescription();
+        return;
+      }
+      const retry = !event.provisional && !event.modelPending && this.retryModelOnDescription;
       if (retry) this.retryModelOnDescription = false;
       this.viewport?.loadDescription(description, retry).then((mode) => {
         if (mode === "superseded" || this.description !== description) return;
@@ -1578,6 +1598,7 @@ class VitalsDashboard {
     }
     if (event.type === "source") {
       this.sources.set(event.source, { state: event.state, error: event.error || "" });
+      if (event.source === "soma") this.renderStage();
       this.renderSources();
       return;
     }
@@ -1984,11 +2005,17 @@ class VitalsDashboard {
   }
 
   renderStage() {
+    const status = byId("vitalsRenderMode");
+    if (!status) return;
+    if (this.sources.get("soma")?.state === "loading" || this.viewport?.modelLoad?.slow) {
+      status.textContent = t("Still loading model…");
+      return;
+    }
     const parts = [t("{mode} model", { mode: t(this.renderMode) })];
     const warning = this.description?.urdfWarning;
     if (warning === "assets_missing") parts.push(t("URDF assets missing"));
     else if (warning === "unavailable") parts.push(t("URDF unavailable"));
-    if (byId("vitalsRenderMode")) byId("vitalsRenderMode").textContent = parts.join(" · ");
+    status.textContent = parts.join(" · ");
   }
 
   renderComponents() {

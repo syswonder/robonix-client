@@ -1,10 +1,13 @@
 from __future__ import annotations
 
-import grpc
+import asyncio
 from contextlib import aclosing
+
+import grpc
 from fastapi import (
     APIRouter,
     HTTPException,
+    Request,
     Response,
     WebSocket,
     WebSocketDisconnect,
@@ -29,13 +32,28 @@ class ResolveAlertRequest(BaseModel):
 
 
 @router.get("/api/vitals/joint-limits")
-async def joint_limits(atlasEndpoint: str = "") -> dict:
+async def joint_limits(request: Request, atlasEndpoint: str = "") -> dict:
     """URDF joint limits, so pages other than Vitals can draw bounded joint bars."""
     settings = ClientSettings.from_payload({"atlasEndpoint": atlasEndpoint})
+
+    async def disconnected() -> None:
+        while (await request.receive())["type"] != "http.disconnect":
+            pass
+
+    # An HTTP disconnect does not automatically cancel the pending GetUrdf.
+    limits = asyncio.create_task(load_joint_limits(settings))
+    closed = asyncio.create_task(disconnected())
     try:
-        return {"limits": await load_joint_limits(settings)}
+        done, _ = await asyncio.wait({limits, closed}, return_when=asyncio.FIRST_COMPLETED)
+        if limits not in done:
+            raise HTTPException(status_code=499, detail="Client disconnected")
+        return {"limits": limits.result()}
     except (grpc.aio.AioRpcError, RuntimeError) as exc:
         raise HTTPException(status_code=502, detail="Joint limits unavailable") from exc
+    finally:
+        closed.cancel()
+        limits.cancel()
+        await asyncio.gather(limits, closed, return_exceptions=True)
 
 
 @router.get("/api/vitals/urdf-assets/{resource_set_id}/{asset_path:path}")

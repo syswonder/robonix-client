@@ -1,8 +1,10 @@
 from channel_helpers import endpoint_mock
 import asyncio
 import time
+import tempfile
 import unittest
 from contextlib import suppress
+from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import grpc
@@ -16,6 +18,7 @@ from robonix_client.proto import (
 )
 from robonix_client.transport import ClientSettings, _TtlCache
 from robonix_client.urdf_assets import UrdfAssetStore
+from robonix_client.vitals_alerts import VitalsAlertStore, VitalsAlertTracker
 from robonix_client.vitals_transport import (
     SOMA_GET_URDF_PATH,
     SOMA_GET_YAML_PATH,
@@ -26,6 +29,7 @@ from robonix_client.vitals_transport import (
     _store_hardware_snapshot,
     aggregate_component_health,
     fallback_robot_description,
+    load_joint_limits,
     load_robot_description,
     module_snapshot_to_dict,
     normalize_robot_description,
@@ -278,7 +282,8 @@ class RobotDescriptionLoadTest(unittest.IsolatedAsyncioTestCase):
         self.asset_error = None
         self.store = UrdfAssetStore(max_resource_sets=1)
         self.enterContext(patch("robonix_client.vitals_transport.urdf_asset_store", self.store))
-        self.enterContext(patch("robonix_client.vitals_transport._urdf_resource_ids", _TtlCache(float("inf"))))
+        self.cache = _TtlCache(float("inf"), cancel_when_unused=True)
+        self.enterContext(patch("robonix_client.vitals_transport._urdf_resource_ids", self.cache))
         self.enterContext(patch(
             "robonix_client.vitals_transport.capability_endpoint",
             endpoint_mock(AsyncMock(return_value="127.0.0.1:50092")),
@@ -312,11 +317,14 @@ class RobotDescriptionLoadTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(first, simultaneous)
         self.assertEqual(first, await load_robot_description(settings))
         self.assertEqual(len(self.asset_calls()), 1)
-        self.assertEqual(self.asset_calls()[0].kwargs["timeout"], 15.0)
+        await load_joint_limits(settings)
+        for call in self.unary.await_args_list:
+            if call.args[1] == SOMA_GET_URDF_PATH:
+                self.assertIsNone(call.kwargs["timeout"])
         self.assertRegex(first["urdfAssetBaseUrl"], r"^/api/vitals/urdf-assets/[0-9a-f]{64}/$")
         self.assertEqual(first["render"]["mode"], "urdf")
 
-    async def test_cancelled_description_keeps_asset_download_owned_until_it_finishes(self):
+    async def test_cancelled_description_keeps_shared_asset_download_owned_until_it_finishes(self):
         from contextlib import asynccontextmanager
         from robonix_client import vitals_transport as vt
         live = set()
@@ -330,7 +338,9 @@ class RobotDescriptionLoadTest(unittest.IsolatedAsyncioTestCase):
             ident = f"endpoint-{count}"
             live.add(ident)
             try:
-                yield ident
+                # Multiple subscriptions discover the same provider. Only the
+                # download itself uses the third, independently owned connection.
+                yield ident if count == 3 else "shared-provider"
             finally:
                 live.remove(ident)
 
@@ -344,13 +354,155 @@ class RobotDescriptionLoadTest(unittest.IsolatedAsyncioTestCase):
         with patch.object(vt, "capability_endpoint", endpoint), patch.object(vt, "_unary_unary", rpc):
             parent = asyncio.create_task(load_robot_description(ClientSettings()))
             await asyncio.wait_for(started.wait(), 1)
+            other = asyncio.create_task(load_robot_description(ClientSettings()))
+            await asyncio.sleep(0)
             parent.cancel()
             with self.assertRaises(asyncio.CancelledError):
                 await parent
-            self.assertEqual(len(live), 1)
+            self.assertEqual(len(live), 1)  # Only the shared asset RPC holds a channel.
             resume.set()
-            await asyncio.gather(*vt._urdf_resource_ids._tasks)
+            result = await asyncio.wait_for(other, 1)
+            self.assertTrue(result["urdfAssetBaseUrl"])
+            self.assertEqual(count, 5)
             self.assertFalse(live)
+
+    async def test_refresh_replaces_stalled_download_for_all_waiters(self):
+        started, cancelled = asyncio.Event(), asyncio.Event()
+
+        async def stalled(target, path, request, response_type, **kwargs):
+            if path == SOMA_GET_URDF_PATH and request.include_assets and not started.is_set():
+                started.set()
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    cancelled.set()
+            return await self.rpc(target, path, request, response_type, **kwargs)
+
+        self.unary.side_effect = stalled
+        settings = ClientSettings()
+        original = asyncio.create_task(load_robot_description(settings))
+        await asyncio.wait_for(started.wait(), 1)
+        refreshed = await asyncio.wait_for(load_robot_description(settings, refresh_model=True), 1)
+        self.assertTrue(cancelled.is_set())
+        self.assertTrue(refreshed["urdfAssetBaseUrl"])
+        self.assertEqual(await asyncio.wait_for(original, 1), refreshed)
+        self.assertEqual(await load_robot_description(settings), refreshed)
+        self.assertEqual(len(self.asset_calls()), 2)
+
+    async def test_refreshing_tab_can_leave_while_another_tab_needs_the_model(self):
+        first, second, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+        async def slow(target, path, request, response_type, **kwargs):
+            if path == SOMA_GET_URDF_PATH and request.include_assets:
+                (second if first.is_set() else first).set()
+                await release.wait()
+            return await self.rpc(target, path, request, response_type, **kwargs)
+
+        self.unary.side_effect = slow
+        settings = ClientSettings()
+        original = asyncio.create_task(load_robot_description(settings))
+        await asyncio.wait_for(first.wait(), 1)
+        refresh = asyncio.create_task(load_robot_description(settings, refresh_model=True))
+        await asyncio.wait_for(second.wait(), 1)
+        refresh.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await refresh
+        release.set()
+        result = await asyncio.wait_for(original, 1)
+        self.assertTrue(result["urdfAssetBaseUrl"])
+        self.assertFalse(self.cache._waiters)
+
+    async def test_hardware_fault_and_recovery_are_recorded_while_geometry_is_stalled(self):
+        for stall_assets in (False, True):
+            with self.subTest(include_assets=stall_assets), tempfile.TemporaryDirectory() as tmp:
+                self.cache.clear()
+                started, release = asyncio.Event(), asyncio.Event()
+
+                async def slow(target, path, request, response_type, **kwargs):
+                    if path == SOMA_GET_URDF_PATH and request.include_assets == stall_assets:
+                        started.set()
+                        await release.wait()
+                    return await self.rpc(target, path, request, response_type, **kwargs)
+
+                self.unary.side_effect = slow
+                tracker = VitalsAlertTracker(VitalsAlertStore(Path(tmp) / "alerts.db"))
+                queue = asyncio.Queue()
+                state = {"value": fallback_robot_description()}
+                task = asyncio.create_task(_description_loop(
+                    ClientSettings(), queue, state, {"value": None}
+                ))
+                try:
+                    await asyncio.wait_for(started.wait(), 1)
+                    topology = queue.get_nowait()
+                    self.assertTrue(topology["modelPending"])
+                    tracker.observe(topology)
+                    for level, status in [(2, "active"), (0, "recovered")]:
+                        frame = vitals_client_pb2.VitalsSnapshot()
+                        frame.components.add(name="body/head_camera/stream", health=level)
+                        data = vitals_snapshot_to_dict(frame, state["value"])
+                        tracker.observe({"type": "hardware", "data": data})
+                        alert, = tracker.store.list_alerts()
+                        self.assertEqual(alert["sourceId"], "body/head_camera")
+                        self.assertEqual(alert["status"], status)
+                    release.set()
+                    full = await asyncio.wait_for(queue.get(), 1)
+                    self.assertTrue(full["data"]["urdfAssetBaseUrl"])
+                    tracker.observe(full)
+                    self.assertEqual(tracker.store.list_alerts()[0]["status"], "recovered")
+                finally:
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
+
+    async def test_last_subscriber_cancels_pending_assets_and_reconnect_can_retry(self):
+        started = asyncio.Event()
+        cancelled = asyncio.Event()
+
+        async def stalled(target, path, request, response_type, **kwargs):
+            if path == SOMA_GET_URDF_PATH and request.include_assets:
+                started.set()
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    cancelled.set()
+            return await self.rpc(target, path, request, response_type, **kwargs)
+
+        self.unary.side_effect = stalled
+        parent = asyncio.create_task(load_robot_description(ClientSettings()))
+        await asyncio.wait_for(started.wait(), 1)
+        parent.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await parent
+        await asyncio.wait_for(cancelled.wait(), 1)
+        self.unary.side_effect = self.rpc
+        result = await asyncio.wait_for(load_robot_description(ClientSettings()), 1)
+        self.assertTrue(result["urdfAssetBaseUrl"])
+
+    async def test_joint_limits_disconnect_stops_pending_xml(self):
+        from fastapi import HTTPException, Request
+        from robonix_client.vitals_api import joint_limits
+
+        started = asyncio.Event()
+        cancelled = asyncio.Event()
+
+        async def stalled(target, path, request, response_type, **kwargs):
+            if path == SOMA_GET_URDF_PATH:
+                started.set()
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    cancelled.set()
+            return await self.rpc(target, path, request, response_type, **kwargs)
+
+        async def receive():
+            await started.wait()
+            return {"type": "http.disconnect"}
+
+        self.unary.side_effect = stalled
+        request = Request({"type": "http"}, receive)
+        with self.assertRaises(HTTPException) as error:
+            await asyncio.wait_for(joint_limits(request), 1)
+        self.assertEqual(error.exception.status_code, 499)
+        self.assertTrue(cancelled.is_set())
 
     async def test_loads_again_on_change_eviction_or_explicit_refresh(self):
         settings = ClientSettings()
@@ -835,6 +987,80 @@ class ComponentHealthTest(unittest.TestCase):
 
 
 class VitalsStreamOrderingTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.yaml = self.enterContext(patch(
+            "robonix_client.vitals_transport._load_soma_yaml",
+            AsyncMock(return_value=soma_client_pb2.GetYaml_Response(
+                robot_id="test_robot", yaml_text=SOMA_YAML
+            )),
+        ))
+
+    async def test_slow_model_notice_does_not_restart_or_fail_the_request(self):
+        queue = asyncio.Queue()
+        resume = asyncio.Event()
+
+        async def slow_model(*args, **kwargs):
+            await resume.wait()
+            return normalize_robot_description(SOMA_YAML, "<robot/>")
+
+        with (
+            patch("robonix_client.vitals_transport.MODEL_SLOW_NOTICE_SECONDS", 0),
+            patch("robonix_client.vitals_transport.load_robot_description", side_effect=slow_model) as load,
+        ):
+            task = asyncio.create_task(_description_loop(
+                ClientSettings(), queue, {"value": fallback_robot_description()}, {"value": None}
+            ))
+            try:
+                self.assertTrue((await asyncio.wait_for(queue.get(), 1))["modelPending"])
+                event = await asyncio.wait_for(queue.get(), 1)
+                self.assertEqual((event["source"], event["state"]), ("soma", "loading"))
+                resume.set()
+                self.assertEqual((await asyncio.wait_for(queue.get(), 1))["type"], "description")
+                self.assertEqual((await asyncio.wait_for(queue.get(), 1))["state"], "ready")
+                load.assert_awaited_once()
+            finally:
+                task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await task
+
+    async def test_change_of_robot_cancels_stalled_model_without_restarting_unchanged_yaml(self):
+        original = self.yaml.return_value
+        changed = soma_client_pb2.GetYaml_Response(
+            robot_id="other", yaml_text=SOMA_YAML.replace("test_robot", "other")
+        )
+        self.yaml.side_effect = [original, original, changed]
+        cancelled = asyncio.Event()
+        queue = asyncio.Queue()
+
+        async def load(settings, *, refresh_model, yaml_response):
+            if yaml_response == original:
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    cancelled.set()
+            return normalize_robot_description(changed.yaml_text, "<robot/>")
+
+        with (
+            patch("robonix_client.vitals_transport.MODEL_SLOW_NOTICE_SECONDS", 0),
+            patch("robonix_client.vitals_transport.DESCRIPTION_CHECK_SECONDS", 0.01),
+            patch("robonix_client.vitals_transport.load_robot_description", side_effect=load) as model,
+        ):
+            task = asyncio.create_task(_description_loop(
+                ClientSettings(), queue, {"value": fallback_robot_description()}, {"value": None}
+            ))
+            try:
+                self.assertEqual((await asyncio.wait_for(queue.get(), 1))["data"]["id"], "test_robot")
+                self.assertEqual((await asyncio.wait_for(queue.get(), 1))["state"], "loading")
+                updated = await asyncio.wait_for(queue.get(), 1)
+                self.assertEqual(updated["data"]["id"], "other")
+                self.assertTrue(cancelled.is_set())
+                completed = await asyncio.wait_for(queue.get(), 1)
+                self.assertEqual(completed["data"]["urdfXml"], "<robot/>")
+                self.assertEqual(model.await_count, 2)
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
     async def test_model_refresh_failure_keeps_previous_description(self):
         previous = normalize_robot_description(
             SOMA_YAML, '<robot name="previous"/>', urdf_asset_base_url="/meshes/"
@@ -865,6 +1091,7 @@ class VitalsStreamOrderingTest(unittest.IsolatedAsyncioTestCase):
         previous = normalize_robot_description(
             SOMA_YAML, '<robot name="previous"/>', urdf_asset_base_url="/meshes/"
         )
+        self.yaml.return_value.yaml_text = SOMA_YAML.split("    - id: head_camera")[0]
         updated_components = previous["components"][:-1]
         degraded = {
             **previous, "components": updated_components,
@@ -882,7 +1109,8 @@ class VitalsStreamOrderingTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertNotEqual(updated_components, previous["components"])
         self.assertEqual(queue.get_nowait(), {
-            "type": "description", "data": {**previous, "components": updated_components}
+            "type": "description", "modelPending": True,
+            "data": {**previous, "components": updated_components}
         })
         self.assertEqual(queue.get_nowait()["state"], "error")
 

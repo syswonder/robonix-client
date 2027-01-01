@@ -198,8 +198,9 @@ class _TtlCache:
     the request that saw it.
     """
 
-    def __init__(self, ttl: float) -> None:
+    def __init__(self, ttl: float, *, cancel_when_unused: bool = False) -> None:
         self.ttl = ttl
+        self._waiters: dict[asyncio.Task, int] | None = {} if cancel_when_unused else None
         self._values: dict[Any, tuple[float, Any]] = {}
         self._inflight: dict[Any, asyncio.Task] = {}
         self._tasks: set[asyncio.Task] = set()
@@ -220,26 +221,51 @@ class _TtlCache:
             del self._values[next(iter(self._values))]
         self._values[key] = (now + self.ttl, value)
 
-    def evict(self, key: Any) -> None:
+    def evict(self, key: Any, *, restart: bool = False) -> None:
         self._values.pop(key, None)
+        if restart:
+            task = self._inflight.pop(key, None)
+            if task is not None:
+                task.cancel()
 
     def clear(self) -> None:
         self._values.clear()
         self._inflight.clear()
 
     async def get_or_fetch(self, key: Any, fetch: Any) -> Any:
-        cached = self.get(key)
-        if cached is not None:
-            return cached
-        task = self._inflight.get(key)
-        if task is None:
-            # The fetch runs as its own task so that cancelling whichever
-            # caller started it does not cancel everyone sharing it.
-            task = asyncio.ensure_future(self._fetch(key, fetch))
-            self._inflight[key] = task
-            self._tasks.add(task)
-            task.add_done_callback(lambda done: self._settle(key, done))
-        return await asyncio.shield(task)
+        while True:
+            cached = self.get(key)
+            if cached is not None:
+                return cached
+            task = self._inflight.get(key)
+            if task is None:
+                # The fetch runs as its own task so that cancelling whichever
+                # caller started it does not cancel everyone sharing it.
+                task = asyncio.ensure_future(self._fetch(key, fetch))
+                self._inflight[key] = task
+                self._tasks.add(task)
+                task.add_done_callback(lambda done: self._settle(key, done))
+            if self._waiters is None:
+                return await asyncio.shield(task)
+
+            # A shared fetch without a deadline needs an owner until it completes.
+            waiters = self._waiters
+            waiters[task] = waiters.get(task, 0) + 1
+            try:
+                return await asyncio.shield(task)
+            except asyncio.CancelledError:
+                # On refresh, join the replacement download or start another
+                # if the refreshing tab already disconnected.
+                if asyncio.current_task().cancelling() or not task.cancelled():
+                    raise
+            finally:
+                waiters[task] -= 1
+                if not waiters[task]:
+                    del waiters[task]
+                    if not task.done():
+                        if self._inflight.get(key) is task:
+                            del self._inflight[key]
+                        task.cancel()
 
     async def _fetch(self, key: Any, fetch: Any) -> Any:
         value = await fetch()
@@ -362,7 +388,7 @@ async def _unary_unary(
     path: str,
     request: Any,
     response_type: Any,
-    timeout: float = 4.0,
+    timeout: float | None = 4.0,
 ) -> Any:
     channel = _shared_channel(target)
     _channel_users[channel] = _channel_users.get(channel, 0) + 1

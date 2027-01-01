@@ -370,10 +370,20 @@ discovers and combines these robot-local contracts through Atlas:
 
 The 3D view uses a model URL when the Soma description provides one, then a
 URDF with browser-renderable visual geometry, and finally a procedural renderer
-selected from robot family and component types. The `get_urdf` contract returns only `robot_id` and `urdf_xml`; it does not attach
-mesh or texture files. A URDF whose relative resources are unavailable therefore
-falls back to the procedural renderer. The same-origin resource route remains
-available for a future contract that explicitly supplies those assets.
+selected from robot family and component types. Vitals reads the URDF XML from
+`get_urdf` and requests its resources with `include_assets=true` on a cache miss.
+The browser loads cached resources from `/api/vitals/urdf-assets/`.
+
+As soon as Soma returns the component tree, Vitals uses it for telemetry and
+alerts, even while the 3D model is loading. Concurrent viewers share the model
+download. An explicit refresh starts a new download for everyone waiting on
+that model. Reconnecting to the same robot keeps the last working geometry
+until a replacement is ready.
+
+The client imposes no elapsed-time limit on GetUrdf or browser model loads.
+After 15 seconds the view indicates that loading continues. Telemetry stays
+live, and actual transfer failures still trigger retries. Closing the last
+subscriber cancels a pending resource download.
 
 Actuators that report `torque_enabled=0` remain healthy but are presented as
 yellow `idle` components. This readiness state propagates to their parent robot

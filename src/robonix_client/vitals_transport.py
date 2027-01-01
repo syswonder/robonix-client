@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from contextlib import AsyncExitStack, suppress
+from contextlib import suppress
 from hashlib import sha256
 from typing import Any, AsyncIterator
 from xml.etree import ElementTree
@@ -29,11 +29,11 @@ CONTRACT_VITALS_MODULES_GET = "robonix/system/vitals/modules/get"
 
 SOMA_GET_YAML_PATH = "/robonix.contracts.RobonixSystemSomaGetYaml/GetYaml"
 SOMA_GET_URDF_PATH = "/robonix.contracts.RobonixSystemSomaGetUrdf/GetUrdf"
-URDF_ASSET_TIMEOUT_SECONDS = 15.0
+MODEL_SLOW_NOTICE_SECONDS = 15.0
 DESCRIPTION_CHECK_SECONDS = 30.0
 # The asset store bounds the mesh bytes. This bounded index only holds keys
 # and content IDs; unchanged models do not need a time-based redownload.
-_urdf_resource_ids = _TtlCache(float("inf"))
+_urdf_resource_ids = _TtlCache(float("inf"), cancel_when_unused=True)
 
 VITALS_STREAM_PATH = "/robonix.contracts.RobonixSystemVitalsStream/StreamVitals"
 VITALS_GET_PATH = "/robonix.contracts.RobonixSystemVitalsGet/GetVitals"
@@ -74,7 +74,7 @@ async def _unary_unary(
     path: str,
     request: Any,
     response_type: Any,
-    timeout: float = 4.0,
+    timeout: float | None = 4.0,
 ) -> Any:
     # Reuses the pooled per-target channel; the 2 s modules poll used to open
     # a new connection every round.
@@ -234,78 +234,71 @@ def fallback_robot_description() -> dict[str, Any]:
     }
 
 
+async def _load_soma_yaml(settings: ClientSettings) -> soma_client_pb2.GetYaml_Response:
+    async with capability_endpoint(settings.atlas_endpoint, CONTRACT_SOMA_GET_YAML) as endpoint:
+        return await _unary_unary(
+            endpoint, SOMA_GET_YAML_PATH,
+            soma_client_pb2.GetYaml_Request(), soma_client_pb2.GetYaml_Response,
+        )
+
+
+async def _load_urdf_xml(settings: ClientSettings, robot_id: str) -> tuple[str, str]:
+    async with capability_endpoint(settings.atlas_endpoint, CONTRACT_SOMA_GET_URDF) as endpoint:
+        response = await _unary_unary(
+            endpoint, SOMA_GET_URDF_PATH,
+            soma_client_pb2.GetUrdf_Request(robot_id=robot_id),
+            soma_client_pb2.GetUrdf_Response,
+            timeout=None,
+        )
+        return endpoint, response.urdf_xml
+
+
 async def load_robot_description(
-    settings: ClientSettings, *, refresh_model: bool = False
+    settings: ClientSettings,
+    *,
+    refresh_model: bool = False,
+    yaml_response: soma_client_pb2.GetYaml_Response | None = None,
 ) -> dict[str, Any]:
-    async with AsyncExitStack() as connections:
-        yaml_endpoint = await connections.enter_async_context(capability_endpoint(settings.atlas_endpoint, CONTRACT_SOMA_GET_YAML))
-        yaml_response = await _unary_unary(
-            yaml_endpoint,
-            SOMA_GET_YAML_PATH,
-            soma_client_pb2.GetYaml_Request(),
-            soma_client_pb2.GetYaml_Response,
-        )
+    if yaml_response is None:
+        yaml_response = await _load_soma_yaml(settings)
+    robot_id = yaml_response.robot_id
+    asset_base = ""
+    warning = ""
+    try:
+        urdf_endpoint, xml = await _load_urdf_xml(settings, robot_id)
+    except (grpc.aio.AioRpcError, RuntimeError):
+        xml = ""
+        warning = "unavailable"
+    else:
+        key = (settings.atlas_endpoint, urdf_endpoint, robot_id, sha256(xml.encode()).digest())
+        cached_id = _urdf_resource_ids.get(key)
+        if refresh_model or (cached_id and not urdf_asset_store.contains(cached_id)):
+            _urdf_resource_ids.evict(key, restart=refresh_model)
 
-        urdf_xml = ""
-        urdf_asset_base_url = ""
-        urdf_warning = ""
-        try:
-            urdf_endpoint = await connections.enter_async_context(capability_endpoint(settings.atlas_endpoint, CONTRACT_SOMA_GET_URDF))
-            urdf_response = await _unary_unary(
-                urdf_endpoint,
-                SOMA_GET_URDF_PATH,
-                soma_client_pb2.GetUrdf_Request(robot_id=yaml_response.robot_id),
-                soma_client_pb2.GetUrdf_Response,
-            )
-            urdf_xml = urdf_response.urdf_xml
-        except (grpc.aio.AioRpcError, RuntimeError):
-            urdf_warning = "unavailable"
-        else:
-            key = (
-                settings.atlas_endpoint,
-                urdf_endpoint,
-                yaml_response.robot_id,
-                sha256(urdf_xml.encode()).digest(),
-            )
-            cached_id = _urdf_resource_ids.get(key)
-            if refresh_model or (cached_id and not urdf_asset_store.contains(cached_id)):
-                _urdf_resource_ids.evict(key)
-
-            async def fetch_assets() -> str:
-                async with capability_endpoint(settings.atlas_endpoint, CONTRACT_SOMA_GET_URDF) as endpoint:
-                    response = await _unary_unary(
-                        endpoint,
-                        SOMA_GET_URDF_PATH,
-                        soma_client_pb2.GetUrdf_Request(
-                            robot_id=yaml_response.robot_id, include_assets=True
-                        ),
-                        soma_client_pb2.GetUrdf_Response,
-                        timeout=URDF_ASSET_TIMEOUT_SECONDS,
-                    )
-                if response.urdf_xml != urdf_xml:
-                    raise RuntimeError("Soma URDF changed during asset download")
-                return urdf_asset_store.put((asset.path, asset.data) for asset in response.assets)
-
-            try:
-                resource_set_id = await _urdf_resource_ids.get_or_fetch(key, fetch_assets)
-                if resource_set_id:
-                    urdf_asset_base_url = f"/api/vitals/urdf-assets/{resource_set_id}/"
-            except grpc.aio.AioRpcError as exc:
-                urdf_warning = (
-                    "assets_missing" if exc.code() == grpc.StatusCode.FAILED_PRECONDITION
-                    else "unavailable"
+        async def fetch_assets() -> str:
+            async with capability_endpoint(settings.atlas_endpoint, CONTRACT_SOMA_GET_URDF) as endpoint:
+                response = await _unary_unary(
+                    endpoint, SOMA_GET_URDF_PATH,
+                    soma_client_pb2.GetUrdf_Request(robot_id=robot_id, include_assets=True),
+                    soma_client_pb2.GetUrdf_Response,
+                    timeout=None,
                 )
-            except (RuntimeError, ValueError):
-                urdf_warning = "unavailable"
+            if response.urdf_xml != xml:
+                raise RuntimeError("Soma URDF changed during asset download")
+            return urdf_asset_store.put((asset.path, asset.data) for asset in response.assets)
 
-        description = normalize_robot_description(
-            yaml_response.yaml_text,
-            urdf_xml,
-            yaml_response.robot_id,
-            urdf_asset_base_url,
-        )
-        description["urdfWarning"] = urdf_warning
-        return description
+        try:
+            resource_set_id = await _urdf_resource_ids.get_or_fetch(key, fetch_assets)
+            if resource_set_id:
+                asset_base = f"/api/vitals/urdf-assets/{resource_set_id}/"
+        except grpc.aio.AioRpcError as exc:
+            warning = "assets_missing" if exc.code() == grpc.StatusCode.FAILED_PRECONDITION else "unavailable"
+        except (RuntimeError, ValueError):
+            warning = "unavailable"
+
+    description = normalize_robot_description(yaml_response.yaml_text, xml, robot_id, asset_base)
+    description["urdfWarning"] = warning
+    return description
 
 
 def parse_joint_limits(urdf_xml: str) -> dict[str, list[float]]:
@@ -329,22 +322,9 @@ def parse_joint_limits(urdf_xml: str) -> dict[str, list[float]]:
 
 async def load_joint_limits(settings: ClientSettings) -> dict[str, list[float]]:
     """Read joint limits from the URDF text alone; meshes are not downloaded."""
-    async with AsyncExitStack() as connections:
-        yaml_endpoint = await connections.enter_async_context(capability_endpoint(settings.atlas_endpoint, CONTRACT_SOMA_GET_YAML))
-        yaml_response = await _unary_unary(
-            yaml_endpoint,
-            SOMA_GET_YAML_PATH,
-            soma_client_pb2.GetYaml_Request(),
-            soma_client_pb2.GetYaml_Response,
-        )
-        urdf_endpoint = await connections.enter_async_context(capability_endpoint(settings.atlas_endpoint, CONTRACT_SOMA_GET_URDF))
-        urdf_response = await _unary_unary(
-            urdf_endpoint,
-            SOMA_GET_URDF_PATH,
-            soma_client_pb2.GetUrdf_Request(robot_id=yaml_response.robot_id),
-            soma_client_pb2.GetUrdf_Response,
-        )
-        return parse_joint_limits(urdf_response.urdf_xml)
+    yaml_response = await _load_soma_yaml(settings)
+    _, xml = await _load_urdf_xml(settings, yaml_response.robot_id)
+    return parse_joint_limits(xml)
 
 
 def _matches_component(signal_key: str, component_id: str) -> bool:
@@ -704,52 +684,88 @@ async def _description_loop(
     *,
     refresh_model: bool = False,
 ) -> None:
-    """Check Soma topology and reproject the latest hardware snapshot."""
+    """Publish the component tree before waiting for optional 3D resources."""
+    async def publish(description: dict[str, Any], *, pending: bool = False) -> None:
+        previous = description_state["value"]
+        if (
+            (pending or description.get("urdfWarning"))
+            and description["id"] == previous["id"]
+            and previous["urdfXml"] and not previous.get("urdfWarning")
+        ):
+            # A new component tree can use the last good geometry during a reload.
+            description = {
+                **description,
+                "render": previous["render"],
+                "urdfXml": previous["urdfXml"],
+                "urdfAssetBaseUrl": previous["urdfAssetBaseUrl"],
+                "urdfWarning": "",
+            }
+        if description == previous:
+            return
+        description_state["value"] = description
+        event = {"type": "description", "data": description}
+        if pending:
+            event["modelPending"] = True
+        await queue.put(event)
+        snapshot = hardware_state["value"]
+        if snapshot is not None and (
+            previous["id"] != description["id"] or previous["components"] != description["components"]
+        ):
+            await queue.put({
+                "type": "hardware",
+                "data": vitals_snapshot_to_dict(snapshot, description, hardware_state.get("received_at_ms")),
+            })
+
+    model = None
+    current_yaml = None
     retry_seconds = 1.0
-    while True:
-        try:
-            refresh, refresh_model = refresh_model, False
-            description = await load_robot_description(settings, refresh_model=refresh)
-            previous = description_state["value"]
-            warning = description.get("urdfWarning")
-            if (
-                warning and description["id"] == previous["id"]
-                and previous["urdfXml"] and not previous.get("urdfWarning")
-            ):
-                # The new Soma topology still applies when only its geometry failed.
-                description = {
-                    **description,
-                    "render": previous["render"],
-                    "urdfXml": previous["urdfXml"],
-                    "urdfAssetBaseUrl": previous["urdfAssetBaseUrl"],
-                    "urdfWarning": previous["urdfWarning"],
-                }
-            if description != previous:
-                description_state["value"] = description
-                await queue.put({"type": "description", "data": description})
-                snapshot = hardware_state["value"]
-                if snapshot is not None:
-                    await queue.put(
-                        {
-                            "type": "hardware",
-                            "data": vitals_snapshot_to_dict(
-                                snapshot, description, hardware_state.get("received_at_ms")
-                            ),
-                        }
-                    )
-            if not warning:
-                await _put_source(queue, "soma", "ready")
-                retry_seconds = 1.0
-                await asyncio.sleep(DESCRIPTION_CHECK_SECONDS)
-                continue
-            error = "URDF assets missing" if warning == "assets_missing" else "URDF unavailable"
-            await _put_source(queue, "soma", "error", error)
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            await _put_source(queue, "soma", "error", _error_text(exc))
-        await asyncio.sleep(retry_seconds)
-        retry_seconds = min(retry_seconds * 2.0, 15.0)
+    try:
+        while True:
+            try:
+                response = await _load_soma_yaml(settings)
+                if response != current_yaml:
+                    topology = normalize_robot_description(response.yaml_text, robot_id_hint=response.robot_id)
+                    if model is not None:
+                        model.cancel()
+                        await asyncio.gather(model, return_exceptions=True)
+                        model = None
+                    await publish(topology, pending=True)
+                    current_yaml = response
+
+                if model is None:
+                    model = asyncio.create_task(load_robot_description(
+                        settings, refresh_model=refresh_model, yaml_response=response,
+                    ))
+                    refresh_model = False
+                    await asyncio.wait({model}, timeout=MODEL_SLOW_NOTICE_SECONDS)
+                    if not model.done():
+                        await _put_source(queue, "soma", "loading")
+
+                # Check YAML even if GetUrdf never completes. Keep the same
+                # transfer running while this is still the same robot.
+                if not model.done():
+                    await asyncio.wait({model}, timeout=DESCRIPTION_CHECK_SECONDS)
+                    if not model.done():
+                        continue
+                finished, model = model, None
+                description = finished.result()
+                await publish(description)
+                warning = description.get("urdfWarning")
+                if not warning:
+                    await _put_source(queue, "soma", "ready")
+                    retry_seconds = 1.0
+                    await asyncio.sleep(DESCRIPTION_CHECK_SECONDS)
+                    continue
+                error = "URDF assets missing" if warning == "assets_missing" else "URDF unavailable"
+                await _put_source(queue, "soma", "error", error)
+            except Exception as exc:
+                await _put_source(queue, "soma", "error", _error_text(exc))
+            await asyncio.sleep(retry_seconds)
+            retry_seconds = min(retry_seconds * 2.0, 15.0)
+    finally:
+        if model is not None:
+            model.cancel()
+            await asyncio.gather(model, return_exceptions=True)
 
 
 async def _hardware_loop(

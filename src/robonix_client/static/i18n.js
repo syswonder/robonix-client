@@ -809,6 +809,7 @@
     "procedural model": "程序化模型",
     "{mode} model": "{mode} 模型",
     "URDF assets missing": "URDF 资源缺失（仅文本模型）",
+    "Still loading model…": "模型仍在加载中…",
     "URDF unavailable": "URDF 不可用",
     "Selected component": "已选组件",
     "Robot digital twin": "机器人数字孪生",
